@@ -5,7 +5,7 @@ const ios = () => /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform
 export function guide(library) {
   sheet('使い方', (b, me) => {
     const item = (n, h, t) => el('div', 'row', el('span', 'no num', n), el('div', 't', el('div', 'wrap', h), el('small', '', t)));
-    if (ios() && !app()) b.append(el('div', 'note', el('strong', '', '先にホーム画面へ追加してください'), el('p', '', 'Safariの共有ボタン（□に↑）→「ホーム画面に追加」。追加したアイコンから開くと、電波が無くても使えます。Safariで入れた曲はアイコンの方には移らないので、曲は追加した後に入れてください。')));
+    if (ios() && !app()) b.append(el('div', 'note', el('strong', '', '先にホーム画面へ追加してください'), el('p', '', 'Safariの「共有」（□に↑。見えない時はアドレスの左のボタンの中）→「表示を増やす」→「ホーム画面に追加」。追加したアイコンから開くと、電波が無くても使えます。Safariで入れた曲はアイコンの方には移らないので、曲は追加した後に入れてください。')));
     b.append(item('1', '曲をのせる', '左右の「＋ 曲を選ぶ」から。曲が無い時は、練習用の曲を2つ作れます。'), item('2', 'SET と 戻る', 'SETで今の位置を覚え、「戻る」でそこへ飛びます。曲を閉じても残ります。'), item('3', 'つなぐ', 'SYNCで速さと拍がそろいます。波形が上下でつながって見えたら合っています。'), item('4', '長押し', 'BPMは拍の直し、キューは消す、「音」は自分の音に変える、が出ます。'), item('5', '配置を変える', '上の「配置」で、ボタンの場所と大きさを変えて名前を付けて残せます。'));
     b.append(el('div', 'acts', act('pri', '曲を選ぶ', () => { me.close(); library(0); }), act('sec', '閉じる', () => me.close())));
   }, { short: true });
@@ -33,6 +33,13 @@ export function backup(done) {
   sheet('控え', (b) => { const f = el('input'), m = el('p', ''); f.type = 'file'; f.accept = '.json,application/json'; f.hidden = true; m.setAttribute('role', 'status');
     f.onchange = async () => { try { const n = await unpack(JSON.parse(await f.files[0].text())); m.className = ''; m.textContent = `配置と設定を戻しました。SET・キューは${n}曲に戻しました。開き直すと全部そろいます。`; done?.(); } catch (e) { m.className = 'err'; m.textContent = `戻せませんでした（${e.message}）`; } };
     b.append(el('p', '', '配置・設定・SET・キュー・直したBPMを、1つのファイルに書き出します。曲そのものは入りません。'), el('div', 'acts', act('pri', '書き出す', async () => hand(new Blob([JSON.stringify(await pack())], { type: 'application/json' }), `DJ studio 控え ${new Date().toISOString().slice(0, 10)}.json`)), act('sec', '控えから戻す', () => f.click())), el('small', 'use', '曲の SET とキューは、同じ曲を先に取り込んでおくと戻ります。'), m, f); }, { short: true });
+}
+export function splash() {                                   // アイコンから開いた時の白い画面を、アプリの色と絵にする。端末の大きさに合わせてその場で作る
+  if (!ios() || app()) return; const icon = new Image();
+  icon.onload = () => { const d = devicePixelRatio || 1, a = Math.min(screen.width, screen.height) * d, b = Math.max(screen.width, screen.height) * d, s = 128 * d;
+    for (const [w, h, o] of [[a, b, 'portrait'], [b, a, 'landscape']]) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = getComputedStyle(document.body).backgroundColor; x.fillRect(0, 0, w, h); x.beginPath(); x.roundRect((w - s) / 2, (h - s) / 2, s, s, s * 0.22); x.clip(); x.drawImage(icon, (w - s) / 2, (h - s) / 2, s, s);
+      const l = document.createElement('link'); l.rel = 'apple-touch-startup-image'; l.media = `(orientation: ${o})`; l.href = c.toDataURL('image/png'); document.head.append(l); c.width = c.height = 0; } };
+  icon.src = 'icons/512.png';
 }
 export function offline() {                                  // 一度開いたら、次からは電波が無くても開く
   if (!('serviceWorker' in navigator) || location.port === '48910') return; let had = !!navigator.serviceWorker.controller;
