@@ -15,7 +15,7 @@ export const audio = {
     return (this.io ||= this.spawn());
   },
   spawn() {
-    const w = new Worker(new URL('./io-worker.js', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./io-worker.js?v=f87c896f', import.meta.url), { type: 'module' });
     w.onmessage = ({ data: m }) => { if (m.re) { const j = this.jobs.get(m.re); this.jobs.delete(m.re); m.ok ? j.ok(m.v) : j.no(Object.assign(new Error(m.message), { name: m.name })); } else this.emit(m); };
     w.onerror = (e) => { for (const j of this.jobs.values()) j.no(new Error(e.message || '読み書き係が止まりました')); this.jobs.clear(); if (w === this.heavy) this.heavy = null; }; return w;
   },
@@ -42,7 +42,7 @@ export const audio = {
       const C = window.AudioContext || window.webkitAudioContext;
       if (navigator.audioSession) try { navigator.audioSession.type = 'playback'; } catch {}   // 消音スイッチが入っていても鳴らす
       this.ctx = new C({ sampleRate: SR, latencyHint: 'interactive' }); this.ctx.resume().catch(() => {});
-      await this.ctx.audioWorklet.addModule(new URL('./engine/worklet.js', import.meta.url));
+      await this.ctx.audioWorklet.addModule(new URL('./engine/worklet.js?v=f87c896f', import.meta.url));
       this.node = new AudioWorkletNode(this.ctx, 'dj', { numberOfInputs: 0, outputChannelCount: [2] });
       this.node.port.onmessage = ({ data }) => { if (data.t === 'rec') { if (data.data.byteLength) this.tape.postMessage({ t: 'rec', data: data.data }, [data.data]); if (data.end) this.recDone?.(); return; } if (data.t === 'state') { this.last = data; this.lastAt = performance.now(); } this.emit(data); };
       this.node.onprocessorerror = () => this.emit({ t: 'stopped' });
@@ -56,8 +56,8 @@ export const audio = {
 
   // 今の位置。音の係の知らせは約16ミリ秒ごとなので、間は速さから補う
   pos(i) {
-    const s = this.last?.d[i]; if (!s) return 0; if (!s.playing || this.ctx.state !== 'running') return s.pos;
-    let p = s.pos + (Math.min(120, performance.now() - this.lastAt) / 1000) * SR * s.tempo;
+    const s = this.last?.d[i]; if (!s) return 0; if (!s.rate || this.ctx.state !== 'running') return s.pos;     // rate＝今の本当の速さ。止まりかけ・こすっている時も合う
+    let p = Math.max(0, s.pos + (Math.min(120, performance.now() - this.lastAt) / 1000) * SR * s.rate);
     if (s.loop && p >= s.loop[1] && s.pos < s.loop[1]) p = s.loop[0] + ((p - s.loop[0]) % (s.loop[1] - s.loop[0])); return p;
   },
   async load(i, track) {

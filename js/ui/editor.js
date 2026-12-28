@@ -1,6 +1,6 @@
 // 配置の編集：動かす・大きさを変える・隠す・名前を付けて残す
 import { el, sheet, toast, button } from './kit.js'; import { GRID, SCREEN_NAME, defaults, problems, hit } from './layouts.js'; import { S } from '../state.js'; import * as store from '../store.js';
-const N = { wave: '波形', head: '曲名', bpm: 'BPM', sync: 'SYNC', tempo: 'テンポ', set: 'SET', back: '戻る', play: '再生', pads: 'パッド', mixer: 'ミキサー', xfader: 'フェーダー' };
+const N = { wave: '波形', head: '曲名', bpm: 'BPM', sync: 'SYNC', tempo: 'テンポ', set: 'SET', back: '戻る', play: '再生', disc: 'ターンテーブル', io: 'IN/OUT', pads: 'パッド', mixer: 'ミキサー', xfader: 'フェーダー' };
 export const label = (k) => { const m = k.match(/^(.*?)([AB])$/); return m && N[m[1]] ? `${m[2] === 'A' ? '左' : '右'} ${N[m[1]]}` : N[k] || k; };
 const copy = (a) => a.map((x) => ({ ...x }));
 export async function activeLayout(screen) { const l = (await store.by('layouts', 'screen', screen)).find((x) => x.active); return l ? { id: l.id, items: merge(l.items, screen) } : { id: null, items: defaults(screen) }; }

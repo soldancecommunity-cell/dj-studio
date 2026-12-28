@@ -9,7 +9,7 @@ vec4 at(int i,float h){ if(h<0.||h>=d[i].y) return vec4(0.); int k=int(h); ivec2
 void main(){
   vec2 u=gl_FragCoord.xy/res; int i=u.y>=.5?0:1; float y=abs(u.y-.5)*2., px=2./res.y, x=u.x-.5, per=span*300.*d[i].z/res.x, h=d[i].x+x*res.x*per; vec3 c=bg;
   if(d[i].y>0.){
-    if(loop[i].y>loop[i].x && h>=loop[i].x && h<loop[i].y) c=mix(c,col[i],.2);
+    if(loop[i].y>loop[i].x && h>=loop[i].x && h<loop[i].y) c=mix(c,col[i],.2); if(loop[i].y>loop[i].x && min(abs(h-loop[i].x),abs(h-loop[i].y))/per<1.*dpr) c=col[i];
     if(g[i].x>0.){ float b=(h-g[i].y)/g[i].x, n=floor(b+.5), w=abs(b-n)*g[i].x/per; float a=smoothstep(1.2*dpr,.3*dpr,w); bool bar=mod(n,4.)==0.; c=mix(c,vec3(.75,.82,.92),a*(bar?.5:.2)); if(y<.055) c=mix(c,vec3(1.),smoothstep(3.*dpr,2.*dpr,w)*(bar?1.:.6)); }
     vec4 v=vec4(0.); float s=max(1.,per/6.); for(int k=0;k<7;k++){ float t=float(k)*s; if(t>per&&k>0) break; v=max(v,at(i,h+t)); }
     v=min(v*d[i].w,vec4(1.)); float m=max(v.w,.001), lo=pow(max(v.x,m*.35),.8)*.95, mi=pow(v.y,.85)*.8, hi=pow(v.z,.9)*.62; float yy=(y-.05)/.95, e=px*1.5;
@@ -48,7 +48,7 @@ export class Waves {
     const x = this.x, W = this.c.width, H = this.c.height, M = H / 2, css = getComputedStyle(document.documentElement), v = (n) => css.getPropertyValue(n).trim(), D = this.dpr || 1; x.globalAlpha = 1; x.fillStyle = v('--surface'); x.fillRect(0, 0, W, H);
     ds.forEach((d, i) => {
       const p = this.data[i]; if (!p) return; const per = (this.span * 300 * d.tempo) / W, h0 = d.pos / HOP, X = (h) => W / 2 + (h - h0) / per, col = v(i ? '--b' : '--a'), top = i ? M : 0, box = (a, w, y, h, c, al = 1) => { x.globalAlpha = al; x.fillStyle = c; x.fillRect(a, i ? M + y : M - y - h, w, h); };
-      if (d.loop) { const a = X(d.loop[0] / HOP), b = X(d.loop[1] / HOP); x.globalAlpha = 0.2; x.fillStyle = col; x.fillRect(a, top, b - a, M); }
+      if (d.loop) { const a = X(d.loop[0] / HOP), b = X(d.loop[1] / HOP); x.globalAlpha = 0.2; x.fillStyle = col; x.fillRect(a, top, b - a, M); for (const e of [a, b]) box(e - D, 2 * D, 0, M, col); }
       if (d.bpm) { const L = (60 * 48000) / d.bpm / HOP, f = d.first / HOP; for (let k = Math.ceil((h0 - (W / 2) * per - f) / L); X(f + k * L) < W; k++) { const bar = k % 4 === 0; box(X(f + k * L) - D / 2, D, 0, M, '#bfd1eb', bar ? 0.5 : 0.18); } }
       for (let k = 0; k < W; k += 2) { const h = Math.floor(h0 + (k - W / 2) * per); if (h < 0 || h >= this.n[i]) continue; const q = (c) => Math.min(1, (p[h * 4 + c] * this.k[i]) / 255), al = k < W / 2 ? 0.62 : 1; box(k, 1.5, 0, q(3) * M * 0.94, col, 0.45 * al); box(k, 1.5, 0, q(1) * M * 0.75, col, al); box(k, 1.5, 0, q(2) * M * 0.55, '#fff', 0.7 * al); }
       [d.set, ...d.cues].forEach((c, k) => { if (c == null) return; const a = X(c / HOP); if (a < -20 || a > W) return; box(a - D, 2 * D, 0, M, k ? col : '#fff'); x.beginPath(); const y = i ? H : 0, g = i ? -1 : 1, z = (k ? 8 : 13) * D; x.moveTo(a, y); x.lineTo(a + z, y); x.lineTo(a, y + g * z); x.fill(); });

@@ -13,6 +13,7 @@ const LOCK_FADE = ms(3);            // 拍の頭で位置をぴったりに戻�
 const LOCK_PRE = ms(4);             // 拍のどれだけ手前で戻すか
 const LOCK_SEEK = ms(1.2);          // 拍の頭で許すずれ（聞き分けられない範囲で、つなぎ目をなめらかにする）
 const JUMP_FADE = ms(5);
+const LOOP_MIN = ms(50);              // IN と OUT がこれより近い時は、ループにしない
 
 export class PcmTrack {
   constructor(frames, parts = 1) {
@@ -77,7 +78,8 @@ export class Deck {
     this.tailPos = 0; this.fadeLen = 0; this.fadeLeft = 0;
     this.resL = 0; this.resR = 0; this.resK = Math.exp(-1 / ms(1.2)); this.declick = false;
     this.lastL = 0; this.lastR = 0;
-    this.loop = { on: false, start: 0, end: 0 };
+    this.loop = { on: false, start: 0, end: 0 }; this.loopIn = null;      // loopIn＝IN で覚えた始まり
+    this.brake = 0; this.braking = false; this.spin = 1; this.spinG = 1;  // 止める時の回転：brake＝止まるまでの秒（0＝すぐ止まる）、spin＝今の回転の速さ（1〜0）
     this.set = null;                // SET の位置
     this.bpm = 0; this.firstBeat = 0;
     this.scratching = false; this.scratchTarget = 0; this.scratchRate = 0;
@@ -89,7 +91,7 @@ export class Deck {
     this.main = Array.from({ length: track.parts }, (_, p) => new Reader(track, p));
     this.tail = Array.from({ length: track.parts }, (_, p) => new Reader(track, p));
     this.probe = Array.from({ length: track.parts }, (_, p) => new Reader(track, p));
-    this.playing = false; this.gate = 0; this.loop.on = false; this.ended = false; this.scratching = false; this.lockNext = false; this.lockedBeat = -Infinity;
+    this.playing = false; this.gate = 0; this.loop.on = false; this.loopIn = null; this._noBrake(); this.ended = false; this.scratching = false; this.lockNext = false; this.lockedBeat = -Infinity;
     this.pos = this.readPos = set ?? 0; this.segLeft = 0; this.fadeLeft = 0; this.declick = true;
   }
   swap(track) {                     // 鳴らしたまま、分けた音へ入れ替える（足すと同じ曲なので、聞こえ方は変わらない）
@@ -99,9 +101,10 @@ export class Deck {
   get beatLen() { return this.bpm > 0 ? (60 * SR) / this.bpm : 0; }
 
   // --- 操作 ---
-  play() { if (!this.track) return; if (this.pos >= this.track.frames - 1) this.seek(0); this.ended = false; this.playing = true; }
-  pause() { this.playing = false; }
-  seek(p) { if (!this.track) return; this._jump(Math.max(0, Math.min(this.track.frames - 1, p)), JUMP_FADE); }
+  play() { if (!this.track) return; if (this.pos >= this.track.frames - 1) this.seek(0); this.ended = false; if (this.braking) { this._noBrake(); this._jump(this.pos, JUMP_FADE); } this.playing = true; }     // 止まりかけで押したら、その場からすぐ元の速さで鳴る
+  pause() { if (this.playing && this.brake > 0 && this.track && !this.scratching) { this.braking = true; this.spin = 1; } this.playing = false; }
+  _noBrake() { this.braking = false; this.spin = 1; }
+  seek(p) { if (!this.track) return; if (this.braking) this._noBrake(); if (this.loop.on && p >= this.loop.end) this.loop.on = false; this._jump(Math.max(0, Math.min(this.track.frames - 1, p)), JUMP_FADE); }
   markSet(quantize = false) {       // SET：再生は止めない。1つ前を返す（元に戻す用）
     const before = this.set;
     let p = this.pos;
@@ -110,7 +113,7 @@ export class Deck {
     return before;
   }
   backToSet() { if (this.set == null) return false; this.seek(this.set); return true; }  // 鳴っていれば鳴ったまま、止まっていれば止まったまま
-  setLoop(start, end) { if (end - start < ms(5)) return; this.loop = { on: true, start, end }; }
+  setLoop(start, end) { if (end - start < ms(5)) return; this.loop = { on: true, start, end }; this.loopIn = null; }
   loopBeats(beats) {
     const b = this.beatLen || SR / 2;
     const s = this.beatLen ? this.firstBeat + Math.floor((this.pos - this.firstBeat) / b + 1e-6) * b : this.pos;
@@ -118,10 +121,20 @@ export class Deck {
       (beats < 1 ? this.firstBeat + Math.floor((this.pos - this.firstBeat) / (b * beats) + 1e-6) * b * beats : s) + b * beats);
   }
   exitLoop() { this.loop.on = false; }
+  // IN と OUT。合図が届いた時の本当の位置で決める。画面で測った位置を使うと、届くまでの間に終わりを通り過ぎて、ループに入れない
+  _onBeat(p) { const b = this.beatLen; return b ? Math.max(0, this.firstBeat + Math.round((p - this.firstBeat) / b) * b) : p; }
+  markIn(quantize = false) { this.loop.on = false; this.loopIn = quantize ? this._onBeat(this.pos) : this.pos; return this.loopIn; }
+  markOut(quantize = false) {
+    const s = this.loopIn; if (s == null || this.pos - s < LOOP_MIN) return false;
+    let e = quantize ? this._onBeat(this.pos) : this.pos; if (e - s < LOOP_MIN) e = quantize && this.beatLen ? s + this.beatLen : this.pos;
+    this.loop = { on: true, start: s, end: e }; this.loopIn = null;
+    if (this.pos >= e) this._jump(s + ((this.pos - e) % (e - s)), JUMP_FADE);     // 終わりを過ぎていたら、過ぎた分だけ進めた所へ今すぐ戻る（拍はずれない）
+    return true;
+  }
   beatJump(beats) { this.seek(this.pos + beats * (this.beatLen || SR / 2)); }
-  scratchStart() { this.scratching = true; this.scratchTarget = this.pos; this.scratchRate = 0; }
+  scratchStart() { this._noBrake(); this.scratching = true; this.scratchTarget = this.pos; this.scratchRate = 0; }
   scratchTo(p) { this.scratchTarget = p; }
-  scratchEnd() { this.scratching = false; if (this.track) this._jump(Math.max(0, Math.min(this.track.frames - 1, this.scratchTarget)), JUMP_FADE); }     // 速く動かして離しても、指の位置まで進む
+  scratchEnd() { this.scratching = false; if (this.loop.on && this.scratchTarget >= this.loop.end) this.loop.on = false; if (this.track) this._jump(Math.max(0, Math.min(this.track.frames - 1, this.scratchTarget)), JUMP_FADE); }     // 速く動かして離しても、指の位置まで進む
   phase(p = this.pos) { const b = this.beatLen; if (!b) return 0; const x = (p - this.firstBeat) / b; return x - Math.floor(x); }
 
   _jump(p, fade) {
@@ -170,7 +183,7 @@ export class Deck {
   }
 
   process(L, R, n, off = 0) {
-    if (!this.track || (!this.playing && !this.scratching && this.gate <= 0)) {
+    if (!this.track || (!this.playing && !this.scratching && !this.braking && this.gate <= 0)) {
       for (let i = 0; i < n; i++) { this.resL *= this.resK; this.resR *= this.resK; L[off + i] = this.resL; R[off + i] = this.resR; }
       this.lastL = this.resL; this.lastR = this.resR; return;
     }
@@ -179,20 +192,22 @@ export class Deck {
     while (i < n) {
       this.tempoNow += (this.tempo - this.tempoNow) * 0.2;
       if (Math.abs(this.tempo - this.tempoNow) < 1e-6) this.tempoNow = this.tempo;
-      let adv = this.tempoNow * this.ratio, step, stretch = false;
+      let adv = this.tempoNow * this.ratio, step, stretch = false; const slow = this.braking && !this.scratching;
       if (this.scratching) {
         const want = Math.max(-12, Math.min(12, (this.scratchTarget - this.pos) / ms(16)));
         this.scratchRate += (want - this.scratchRate) * 0.25;
         adv = step = this.scratchRate * this.ratio;
+      } else if (slow) {                // 手で円盤を止めたように、速さと高さが一緒に落ちていく
+        adv = step = adv * this.spin;
       } else if (this.keylock) {
         step = Math.pow(2, this.semitones / 12) * this.ratio;
         stretch = Math.abs(adv - step) > 1e-7;
       } else step = adv;
 
       if (stretch) { if (this.segLeft <= 0) this._nextSegment(adv, step); }
-      else if (!this.scratching && !this.keylock && Math.abs(this.readPos - this.pos) > 0.5) this._jump(this.pos, JUMP_FADE);
+      else if (!this.scratching && !slow && !this.keylock && Math.abs(this.readPos - this.pos) > 0.5) this._jump(this.pos, JUMP_FADE);
 
-      let c = Math.min(n - i, this.scratching ? 32 : 128);
+      let c = Math.min(n - i, this.scratching || slow ? 32 : 128); const loud = slow ? Math.min(1, this.spin / 0.35) : 1;
       if (stretch) c = Math.min(c, this.segLeft);
       if (this.loop.on && adv > 0 && this.pos < this.loop.end) c = Math.min(c, Math.max(1, Math.ceil((this.loop.end - this.pos) / adv)));
 
@@ -209,10 +224,10 @@ export class Deck {
           l = tl + (l - tl) * w; r = tr + (r - tr) * w;
           this.tailPos += step; this.fadeLeft--;
         }
-        const open = this.playing || this.scratching ? 1 : 0;
+        const open = this.playing || this.scratching || slow ? 1 : 0;
         if (this.gate < open) this.gate = Math.min(1, this.gate + this.gateStep);
         else if (this.gate > open) this.gate = Math.max(0, this.gate - this.gateStep);
-        l *= this.gate; r *= this.gate;
+        this.spinG += (loud - this.spinG) * 0.02; const g2 = this.gate * this.spinG; l *= g2; r *= g2;
         if (this.declick) { this.resL = this.lastL - l; this.resR = this.lastR - r; this.declick = false; }
         this.resL *= this.resK; this.resR *= this.resK;
         l += this.resL; r += this.resR;
@@ -220,10 +235,11 @@ export class Deck {
         this.readPos += step; this.pos += adv;
       }
       i += c; this.segLeft -= c;
+      if (slow) { this.spin -= c / (this.brake * SR / this.ratio); if (this.spin <= 0) { this._noBrake(); this.gate = 0; this.resL = this.lastL; this.resR = this.lastR; for (; i < n; i++) { this.resL *= this.resK; this.resR *= this.resK; L[off + i] = this.resL; R[off + i] = this.resR; } this.lastL = this.resL; this.lastR = this.resR; return; } }
       if (this.scratching) { this.pos = Math.max(0, Math.min(this.track.frames - 1, this.pos)); this.readPos = this.pos; }
-      if (this.loop.on && !this.scratching && this.pos >= this.loop.end && this.pos - adv * c < this.loop.end)
-        this._jump(this.loop.start + (this.pos - this.loop.end), JUMP_FADE);
-      if (this.pos >= this.track.frames && !this.scratching) { this.playing = false; this.ended = true; this.pos = this.readPos = this.track.frames - 1; }
+      if (this.loop.on && !this.scratching && this.pos >= this.loop.end)      // どんな理由で終わりを過ぎても、必ず中へ戻る（わざと後ろへ飛んだ時は、seek がループを切っている）
+        this._jump(this.loop.start + ((this.pos - this.loop.end) % (this.loop.end - this.loop.start)), JUMP_FADE);
+      if (this.pos >= this.track.frames && !this.scratching) { this.playing = false; this._noBrake(); this.ended = true; this.pos = this.readPos = this.track.frames - 1; }
     }
   }
 }
@@ -241,7 +257,7 @@ export function syncDeck(f, m, { beats = true } = {}) {
   while (r < 0.7) r *= 2;
   f.tempo = r; f.tempoNow = r;
   if (beats && m.playing) {
-    const d = beatGap(f, m); f._jump(Math.max(0, f.pos + d * f.beatLen), JUMP_FADE);
+    const d = beatGap(f, m); f._jump(Math.max(0, Math.min(f.track.frames - 1, f.pos + d * f.beatLen)), JUMP_FADE);
   }
   return true;
 }

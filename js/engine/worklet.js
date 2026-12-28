@@ -1,6 +1,6 @@
 // 音を出す係。計算は engine.js、曲の断片は読み書き係（io-worker）から直接受け取る。
-import { PAGE, PcmTrack } from './dsp.js';
-import { Engine } from './engine.js';
+import { PAGE, PcmTrack } from './dsp.js?v=f87c896f';
+import { Engine } from './engine.js?v=f87c896f';
 
 class DJ extends AudioWorkletProcessor {
   constructor() {
@@ -25,7 +25,7 @@ class DJ extends AudioWorkletProcessor {
       case 'hit': this.e.extra.hit(m.id); break;
       case 'hush': this.e.extra.stop(m.id); break;
       case 'svol': this.e.extra.vol = m.v; break;
-      case 'eject': this.slot[m.i] = this.empty(); d.track = null; d.playing = false; break;
+      case 'eject': this.slot[m.i] = this.empty(); d.track = null; d.playing = false; d.loopIn = null; d._noBrake(); break;
       case 'pins': s.pins = m.pins; this.feed(m.i); break;
       case 'grid': d.bpm = m.bpm; d.firstBeat = m.firstBeat; break;
       case 'play': this.e.play(m.i); this.push(); break;
@@ -34,8 +34,10 @@ class DJ extends AudioWorkletProcessor {
       case 'set': { const before = d.markSet(m.quantize); s.pins = [...s.pins, d.set]; this.port.postMessage({ t: 'set', i: m.i, id: s.id, p: d.set, before }); break; }
       case 'setTo': d.set = m.p; break;
       case 'back': if (d.set != null) { this.e.jump(m.i, d.set); this.feed(m.i); } this.push(); break;
-      case 'loop': d.setLoop(m.start, m.end); this.feed(m.i); this.push(); break;
       case 'loopBeats': d.loopBeats(m.beats); s.pins = [...s.pins, d.loop.start]; this.feed(m.i); this.push(); break;
+      case 'loopIn': d.markIn(m.quantize); this.feed(m.i); this.push(); break;
+      case 'loopOut': if (!d.markOut(m.quantize)) this.port.postMessage({ t: 'noloop', i: m.i }); this.feed(m.i); this.push(); break;
+      case 'brake': for (const x of this.e.decks) x.brake = m.v; break;
       case 'loopOff': d.exitLoop(); this.push(); break;
       case 'jump': d.beatJump(m.beats); this.feed(m.i); break;
       case 'scratch': if (m.on === true) d.scratchStart(); else if (m.on === false) d.scratchEnd(); else d.scratchTo(m.p); break;
@@ -66,7 +68,7 @@ class DJ extends AudioWorkletProcessor {
     const d = this.e.decks[i], s = this.slot[i]; if (!d.track || !this.io || !s.id) return;
     const last = Math.floor((d.track.frames - 1) / PAGE), keep = new Set(), add = (n) => { if (n >= 0 && n <= last) keep.add(n); };
     const c = Math.floor(d.pos / PAGE); for (const k of [0, 1, -1, 2, 3, -2, 4, 5]) add(c + k);
-    const pins = d.set == null ? s.pins : [d.set, ...s.pins]; if (d.loop.on) pins.push(d.loop.start);
+    const pins = [...s.pins]; if (d.set != null) pins.push(d.set); if (d.loop.on) pins.push(d.loop.start); if (d.loopIn != null) pins.push(d.loopIn);     // IN の所の音は、OUT を押すまで手元に置く
     for (const p of pins) { const n = Math.floor(p / PAGE); add(n); add(n + 1); if (p % PAGE < 2000) add(n - 1); }
     d.track.want.clear();
     for (const [t, o] of [[d.track, s], ...(s.next ? [[s.next.track, s.next]] : [])]) { t.drop(keep); for (const n of keep) if (!t.has(n) && !o.pending.has(n)) { o.pending.add(n); this.io.postMessage({ i, id: s.id, token: o.token, n, parts: o.parts }); } }
@@ -74,7 +76,7 @@ class DJ extends AudioWorkletProcessor {
   push() {
     const e = this.e;
     this.port.postMessage({ t: 'state', at: currentTime, peak: e.peak, limit: e.lim.reduction, under: this.under, d: e.decks.map((d, i) => ({
-      id: this.slot[i].id, pos: d.pos, playing: d.playing, tempo: d.tempo, set: d.set, loop: d.loop.on ? [d.loop.start, d.loop.end] : null, meter: e.ch[i].meter, sync: !!e.follow[i], ended: d.ended,
+      id: this.slot[i].id, pos: d.pos, playing: d.playing, tempo: d.tempo, set: d.set, loop: d.loop.on ? [d.loop.start, d.loop.end] : null, loopIn: d.loopIn, rate: d.scratching ? d.scratchRate : d.braking ? d.tempo * d.spin : d.playing ? d.tempo : 0, meter: e.ch[i].meter, sync: !!e.follow[i], ended: d.ended,
       ready: !d.track || d.track.has(Math.floor(d.pos / PAGE)) })) });
   }
   flushRec(end) { if (this.rec) { const b = this.rec.slice(0, this.recN); this.port.postMessage({ t: 'rec', data: b.buffer, end }, [b.buffer]); this.recN = 0; } }
