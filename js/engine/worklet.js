@@ -1,0 +1,92 @@
+// 音を出す係。計算は engine.js、曲の断片は読み書き係（io-worker）から直接受け取る。
+import { PAGE, PcmTrack } from './dsp.js';
+import { Engine } from './engine.js';
+
+class DJ extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.e = new Engine(sampleRate); this.io = null; this.tick = 0; this.rec = null; this.recN = 0;
+    this.slot = [this.empty(), this.empty()]; this.under = 0;
+    this.port.onmessage = (ev) => this.on(ev.data);
+  }
+  empty() { return { id: null, pins: [], pending: new Set(), token: 0, wantPlay: false }; }
+  on(m) {
+    const d = this.e.decks[m.i], c = this.e.ch[m.i], s = this.slot[m.i];
+    switch (m.t) {
+      case 'io': this.io = m.port; this.io.onmessage = (ev) => this.page(ev.data); break;
+      case 'load': {
+        const n = this.empty(); n.id = m.id; n.token = m.token; n.pins = m.pins || []; this.slot[m.i] = n; this.e.follow[m.i] = null;
+        d.load(new PcmTrack(m.frames, m.parts.length), m); n.parts = m.parts; d.tempo = d.tempoNow = m.tempo ?? 1;
+        d.gains = m.parts.map(() => 1); d.gainsNow = m.parts.map(() => 1); this.feed(m.i); break;
+      }
+      case 'parts': if (s.id === m.id && d.track) { s.next = { track: new PcmTrack(d.track.frames, m.parts.length), token: m.token, parts: m.parts, pending: new Set() }; this.feed(m.i); } break;
+      case 'fx': c.fx.set(m.k, m); break;
+      case 'sound': this.e.extra.load(m.id, m.L, m.R); break;
+      case 'hit': this.e.extra.hit(m.id); break;
+      case 'hush': this.e.extra.stop(m.id); break;
+      case 'svol': this.e.extra.vol = m.v; break;
+      case 'eject': this.slot[m.i] = this.empty(); d.track = null; d.playing = false; break;
+      case 'pins': s.pins = m.pins; this.feed(m.i); break;
+      case 'grid': d.bpm = m.bpm; d.firstBeat = m.firstBeat; break;
+      case 'play': this.e.play(m.i); this.push(); break;
+      case 'pause': d.pause(); this.push(); break;
+      case 'seek': this.e.jump(m.i, m.p); this.feed(m.i); this.push(); break;
+      case 'set': { const before = d.markSet(m.quantize); s.pins = [...s.pins, d.set]; this.port.postMessage({ t: 'set', i: m.i, id: s.id, p: d.set, before }); break; }
+      case 'setTo': d.set = m.p; break;
+      case 'back': if (d.set != null) { this.e.jump(m.i, d.set); this.feed(m.i); } this.push(); break;
+      case 'loop': d.setLoop(m.start, m.end); this.feed(m.i); this.push(); break;
+      case 'loopBeats': d.loopBeats(m.beats); s.pins = [...s.pins, d.loop.start]; this.feed(m.i); this.push(); break;
+      case 'loopOff': d.exitLoop(); this.push(); break;
+      case 'jump': d.beatJump(m.beats); this.feed(m.i); break;
+      case 'scratch': if (m.on === true) d.scratchStart(); else if (m.on === false) d.scratchEnd(); else d.scratchTo(m.p); break;
+      case 'tempo': this.e.setTempo(m.i, m.v); this.push(); break;
+      case 'key': d.keylock = m.lock; d.semitones = m.semi; break;
+      case 'sync': { const ok = this.e.sync(m.i, m.on, m.beats); this.port.postMessage({ t: 'sync', i: m.i, ok, on: !!this.e.follow[m.i] }); this.push(); break; }
+      case 'gain': c.gain = m.v; break;
+      case 'vol': c.vol = m.v; break;
+      case 'eq': c.eq.g[m.b] = m.v; break;
+      case 'filter': c.filter.v = Math.abs(m.v) < 0.02 ? 0 : m.v; break;
+      case 'part': d.gains[m.p] = m.v; break;
+      case 'cue': c.cue = m.on; break;
+      case 'xf': this.e.xf = m.v; break;
+      case 'mix': Object.assign(this.e, m.v); break;             // curve・master・split・cueMix
+      case 'rec': this.rec = m.on ? new Int16Array(16384) : (this.flushRec(true), null); this.recN = 0; break;
+    }
+  }
+  page(m) {
+    const s = this.slot[m.i], x = s.next;
+    if (x && x.token === m.token) {                                    // 分けた音が今の位置までそろったら入れ替える
+      m.data.forEach((b, p) => x.track.put(p, m.n, new Int16Array(b))); x.pending.delete(m.n); const d = this.e.decks[m.i], c = Math.floor(d.pos / PAGE);
+      if (x.track.has(c) && (x.track.has(c + 1) || (c + 1) * PAGE >= x.track.frames)) { d.swap(x.track); Object.assign(s, { token: x.token, parts: x.parts, pending: x.pending, next: null }); this.port.postMessage({ t: 'parts', i: m.i, id: s.id }); } return;
+    }
+    if (s.token !== m.token) return;   // 前の曲の断片が遅れて来ても混ぜない
+    const t = this.e.decks[m.i].track; m.data.forEach((b, p) => t.put(p, m.n, new Int16Array(b))); s.pending.delete(m.n);
+  }
+  feed(i) {
+    const d = this.e.decks[i], s = this.slot[i]; if (!d.track || !this.io || !s.id) return;
+    const last = Math.floor((d.track.frames - 1) / PAGE), keep = new Set(), add = (n) => { if (n >= 0 && n <= last) keep.add(n); };
+    const c = Math.floor(d.pos / PAGE); for (const k of [0, 1, -1, 2, 3, -2, 4, 5]) add(c + k);
+    const pins = d.set == null ? s.pins : [d.set, ...s.pins]; if (d.loop.on) pins.push(d.loop.start);
+    for (const p of pins) { const n = Math.floor(p / PAGE); add(n); add(n + 1); if (p % PAGE < 2000) add(n - 1); }
+    d.track.want.clear();
+    for (const [t, o] of [[d.track, s], ...(s.next ? [[s.next.track, s.next]] : [])]) { t.drop(keep); for (const n of keep) if (!t.has(n) && !o.pending.has(n)) { o.pending.add(n); this.io.postMessage({ i, id: s.id, token: o.token, n, parts: o.parts }); } }
+  }
+  push() {
+    const e = this.e;
+    this.port.postMessage({ t: 'state', at: currentTime, peak: e.peak, limit: e.lim.reduction, under: this.under, d: e.decks.map((d, i) => ({
+      id: this.slot[i].id, pos: d.pos, playing: d.playing, tempo: d.tempo, set: d.set, loop: d.loop.on ? [d.loop.start, d.loop.end] : null, meter: e.ch[i].meter, sync: !!e.follow[i], ended: d.ended,
+      ready: !d.track || d.track.has(Math.floor(d.pos / PAGE)) })) });
+  }
+  flushRec(end) { if (this.rec) { const b = this.rec.slice(0, this.recN); this.port.postMessage({ t: 'rec', data: b.buffer, end }, [b.buffer]); this.recN = 0; } }
+  process(_, out) {
+    const [L, R] = out[0]; if (!L || !R) return true;
+    this.e.process(L, R, L.length);
+    if (this.rec) for (let k = 0; k < L.length; k++) { this.rec[this.recN++] = L[k] * 32767; this.rec[this.recN++] = R[k] * 32767; if (this.recN === this.rec.length) this.flushRec(false); }
+    if (++this.tick % 6 === 0) {                                  // 約16ミリ秒ごとに今の位置を知らせる
+      for (let i = 0; i < 2; i++) { const d = this.e.decks[i]; if (d.playing && d.track?.want.size) this.under++; }
+      this.push(); if (this.tick % 24 === 0) { this.feed(0); this.feed(1); }
+    }
+    return true;
+  }
+}
+registerProcessor('dj', DJ);
