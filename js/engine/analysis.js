@@ -5,10 +5,10 @@ const SR = 48000, HOP = 240;                      // 拍さがしの細かさ：
 function onePole(fc) { return 1 - Math.exp((-2 * Math.PI * fc) / SR); }
 
 // 低・中・高の3つに分けた大きさを、一度の読み通しで作る
-export function scan(L, R) {
+export function scan(L, R, keep = {}) {               // keep＝長い音源を分けて調べる時に、前の続きから始めるための覚え
   const n = L.length, np = Math.ceil(n / PEAK_HOP), nf = Math.ceil(n / HOP);
   const peaks = new Uint8Array(np * 4), env = [new Float32Array(nf), new Float32Array(nf), new Float32Array(nf)];
-  const kl = onePole(170), km = onePole(2400); let a1 = 0, a2 = 0, b1 = 0, b2 = 0;
+  const kl = onePole(170), km = onePole(2400); let { a1 = 0, a2 = 0, b1 = 0, b2 = 0 } = keep;
   let pl = 0, pm = 0, ph = 0, pk = 0, loud = 0;
   for (let i = 0; i < n; i++) {
     const x = (L[i] + R[i]) * 0.5;
@@ -22,7 +22,7 @@ export function scan(L, R) {
       peaks[k] = q(pl); peaks[k + 1] = q(pm); peaks[k + 2] = q(ph); peaks[k + 3] = q(pk); pl = pm = ph = pk = 0;
     }
   }
-  return { peaks, env, rms: Math.sqrt(loud / Math.max(1, n)) };
+  Object.assign(keep, { a1, a2, b1, b2 }); return { peaks, env, rms: Math.sqrt(loud / Math.max(1, n)), loud };
 }
 
 function onsetCurve(env, w = [1.3, 0.8, 0.6]) {
@@ -108,3 +108,30 @@ export function analyze(L, R) {
   const gain = s.rms > 1e-4 ? Math.max(0.5, Math.min(2, 0.13 / s.rms)) : 1;       // 曲ごとの音量差をならす
   return { ...b, gain, peaks: s.peaks };
 }
+
+// 長い音源を、届いた分から約44秒ずつ調べる。全部をメモリに置かない。
+// ミックス音源は途中でBPMが変わるので、同じ拍が続く区間（map）に分けて覚える
+const WIN = 480 * 4369;
+export class LongScan {
+  constructor(frames) { this.frames = frames; this.peaks = new Uint8Array(Math.ceil(frames / PEAK_HOP) * 4); this.l = new Float32Array(WIN); this.r = new Float32Array(WIN); this.n = 0; this.at = 0; this.keep = {}; this.loud = 0; this.parts = []; }
+  push(L, R) { for (let i = 0; i < L.length;) { const c = Math.min(L.length - i, WIN - this.n); this.l.set(L.subarray(i, i + c), this.n); this.r.set((R || L).subarray(i, i + c), this.n); this.n += c; i += c; if (this.n === WIN) this.look(); } }
+  look() {
+    if (!this.n) return; const l = this.l.subarray(0, this.n), r = this.r.subarray(0, this.n), s = scan(l, r, this.keep), b = this.n > SR * 8 ? findBeat(l, r, s.env) : { bpm: 0 }; this.peaks.set(s.peaks.subarray(0, this.peaks.length - (this.at / PEAK_HOP) * 4), (this.at / PEAK_HOP) * 4); this.loud += s.loud;
+    if (b.bpm && b.confidence > 0.12) this.beat(b); this.at += this.n; this.n = 0;
+  }
+  // 前の区間の拍を先へのばした線と比べる。合っていれば続き（直線を当て直して細かく合わせる）、合わなければ新しい区間
+  beat(b) {
+    const mid = (len, first) => this.at + first + Math.round((this.n / 2 - first) / len) * len, last = this.parts.at(-1); let len = (60 * SR) / b.bpm, t = mid(len, b.firstBeat);
+    if (last) { for (const k of [2, 0.5]) if (Math.abs((len * k) / last.len - 1) < 0.004) { len *= k; if (k === 2) { const off = (x) => { const q = (x - last.t0) / last.len; return Math.abs(q - Math.round(q)); }; if (off(t + len / 2) < off(t)) t += len / 2; } break; }      // 倍・半分に数えた時は、前の区間の数え方にそろえる
+      const q = (t - last.t0) / last.len, n = Math.round(q); if (Math.abs(len / last.len - 1) < 0.004 && Math.abs(q - n) < 0.12) { last.pts.push([n, t]); last.end = this.at + this.n; fit(last); return; } }
+    this.parts.push({ at: this.at, end: this.at + this.n, t0: t, len, pts: [[0, t]] });
+  }
+  end() {
+    this.look(); const p = this.parts; for (let k = 1; k + 1 < p.length; k++) { const a = p[k - 1], c = p[k + 1]; if (p[k].pts.length > 1) continue; const q = (c.t0 - a.t0) / a.len; if (Math.abs(c.len / a.len - 1) < 0.004 && Math.abs(q - Math.round(q)) < 0.12) { const n = Math.round(q); for (const [i, t] of c.pts) a.pts.push([n + i, t]); a.end = c.end; fit(a); p.splice(k, 2); k--; } }      // 1回だけ外れた所は、前後が同じ拍なら無かったことにする
+    const map = p.map((s, k) => ({ at: k ? s.at : 0, bpm: Math.round(((60 * SR) / s.len) * 10000) / 10000, firstBeat: s.t0 })), main = p.map((s, k) => [s.end - s.at, k]).sort((a, b) => b[0] - a[0])[0]?.[1], rms = Math.sqrt(this.loud / Math.max(1, this.frames)), m = map[main] || { bpm: 0, firstBeat: 0 };
+    return { bpm: m.bpm, firstBeat: m.firstBeat, map: map.length > 1 ? map : null, gain: rms > 1e-4 ? Math.max(0.5, Math.min(2, 0.13 / rms)) : 1, peaks: this.peaks, frames: this.frames };
+  }
+}
+function fit(s) { let mx = 0, my = 0; for (const [n, t] of s.pts) { mx += n; my += t; } mx /= s.pts.length; my /= s.pts.length; let a = 0, b = 0; for (const [n, t] of s.pts) { a += (n - mx) * (t - my); b += (n - mx) ** 2; } if (b) { s.len = a / b; s.t0 = my - s.len * mx; } }
+// 今の位置の区間
+export const partAt = (map, p) => { let k = 0; while (k + 1 < map.length && map[k + 1].at <= p) k++; return k; };

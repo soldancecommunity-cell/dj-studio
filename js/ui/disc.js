@@ -5,7 +5,7 @@ const TURN = 1.8 * 48000;                                    // 1周ぶんの長
 const PV = 0.86, REACH = 1.05, REST = 58, calm = matchMedia('(prefers-reduced-motion: reduce)');      // 腕の付け根・長さ・休む角度（円盤の半径を1とする）
 const swing = (r) => { const d = PV * Math.SQRT2; return (Math.acos((d * d + REACH * REACH - r * r) / (2 * d * REACH)) * 180) / Math.PI; };     // 針先が中心から r の所に来る角度
 export function disc(i) {
-  const [base, spin, shine, arm] = Array.from({ length: 4 }, () => el('canvas')), glow = el('i'), pl = el('div', 'pl', base, spin, shine, glow, arm), n = el('div', 'disc', pl); arm.className = 'arm'; n.setAttribute('role', 'img'); n.setAttribute('aria-label', `${i ? '右' : '左'}のターンテーブル。回すと曲をこすれます`);
+  const [base, spin, shine, arm] = Array.from({ length: 4 }, () => el('canvas')), glow = el('i'), pl = el('div', 'pl', base, spin, shine, glow, arm), n = el('div', 'disc empty', pl); arm.className = 'arm'; n.setAttribute('role', 'img'); n.setAttribute('aria-label', `${i ? '右' : '左'}のターンテーブル。回すと曲をこすれます`);
   let D = 0, turn = '', sw = REST, swTxt = '', lit = '';
   function paint() {
     const dpr = Math.min(3, devicePixelRatio || 1), P = Math.round(D * dpr), R = P / 2, css = getComputedStyle(n), v = (k) => css.getPropertyValue(k).trim(), deck = v('--deck'), on = v('--on'), pen = (c) => { c.width = c.height = P; const x = c.getContext('2d'); x.translate(R, R); return x; }, ring = (x, r, w, c, a = 1) => { x.globalAlpha = a; x.lineWidth = w; x.strokeStyle = c; x.beginPath(); x.arc(0, 0, r, 0, 7); x.stroke(); x.globalAlpha = 1; }, dot = (x, r, c, a = 1) => { x.globalAlpha = a; x.fillStyle = c; x.beginPath(); x.arc(0, 0, r, 0, 7); x.fill(); x.globalAlpha = 1; };
@@ -25,7 +25,8 @@ export function disc(i) {
   n.addEventListener('pointermove', (e) => { if (e.pointerId !== id) return; const all = e.getCoalescedEvents?.() || []; for (const q of all.length ? all : [e]) step(q); });
   const step = (e) => { now = e; if (!held) { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 6) grab(); return; } let d = ang(e) - last; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; last = ang(e); p = clamp(p + (d / (2 * Math.PI)) * TURN, 0, S.d[i].track.frames - 1); audio.send('scratch', i, { p }); };
   const end = (e) => { if (e.pointerId !== id) return; id = null; clearTimeout(timer); if (held) audio.send('scratch', i, { on: false }); held = false; n.classList.remove('held'); }; n.addEventListener('pointerup', end); n.addEventListener('pointercancel', end);
-  return { el: n, size(w, h) { const d = Math.max(24, Math.floor(Math.min(w, h))); if (d !== D) { D = d; pl.style.width = pl.style.height = `${D}px`; paint(); } }, tick() {
+  return { el: n, size(w, h) { const d = Math.max(24, Math.floor(Math.min(h, (w + 3) / 1.075))), out = d * 0.075 - 3 - (w - d) / 2; pl.style.marginRight = `${clamp(Math.ceil(2 * out), 0, Math.max(0, w - d))}px`;      // 休んでいる腕は円盤より少し右に出る。端で切れないだけ空ける
+    if (d !== D) { D = d; pl.style.width = pl.style.height = `${D}px`; paint(); } }, tick() {
     const t = S.d[i].track, s = audio.last?.d[i], at = t ? audio.pos(i) : 0, a = `rotate(${(((at % TURN) / TURN) * 360).toFixed(2)}deg)`; if (a !== turn) { turn = a; spin.style.transform = a; }
     sw += ((t ? swing(0.86 - 0.42 * clamp(at / t.frames, 0, 1)) : REST) - sw) * 0.14; const b = `rotate(${(-sw).toFixed(2)}deg)`; if (b !== swTxt) { swTxt = b; arm.style.transform = b; }
     let o = 0; if (s?.playing && t?.bpm) { const q = (at - t.firstBeat) / ((60 * 48000) / t.bpm); o = calm.matches ? 0.4 : 0.15 + 0.75 * (1 - (q - Math.floor(q))) ** 2; } const c = o.toFixed(2); if (c !== lit) { lit = c; glow.style.opacity = c; } n.classList.toggle('empty', !t); } };      // ふちが拍に合わせて光る

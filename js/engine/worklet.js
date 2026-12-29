@@ -1,12 +1,12 @@
 // 音を出す係。計算は engine.js、曲の断片は読み書き係（io-worker）から直接受け取る。
-import { PAGE, PcmTrack } from './dsp.js?v=f87c896f';
-import { Engine } from './engine.js?v=f87c896f';
+import { PAGE, PcmTrack } from './dsp.js?v=62129c9e';
+import { Engine } from './engine.js?v=62129c9e';
 
 class DJ extends AudioWorkletProcessor {
   constructor() {
     super();
     this.e = new Engine(sampleRate); this.io = null; this.tick = 0; this.rec = null; this.recN = 0;
-    this.slot = [this.empty(), this.empty()]; this.under = 0;
+    this.slot = [this.empty(), this.empty()]; this.under = 0; this.turn = 0;
     this.port.onmessage = (ev) => this.on(ev.data);
   }
   empty() { return { id: null, pins: [], pending: new Set(), token: 0, wantPlay: false }; }
@@ -27,7 +27,7 @@ class DJ extends AudioWorkletProcessor {
       case 'svol': this.e.extra.vol = m.v; break;
       case 'eject': this.slot[m.i] = this.empty(); d.track = null; d.playing = false; d.loopIn = null; d._noBrake(); break;
       case 'pins': s.pins = m.pins; this.feed(m.i); break;
-      case 'grid': d.bpm = m.bpm; d.firstBeat = m.firstBeat; break;
+      case 'grid': d.bpm = m.bpm; d.firstBeat = m.firstBeat; if (m.live) this.e.regrid(m.i); break;
       case 'play': this.e.play(m.i); this.push(); break;
       case 'pause': d.pause(); this.push(); break;
       case 'seek': this.e.jump(m.i, m.p); this.feed(m.i); this.push(); break;
@@ -56,7 +56,7 @@ class DJ extends AudioWorkletProcessor {
     }
   }
   page(m) {
-    const s = this.slot[m.i], x = s.next;
+    const s = this.slot[m.i], x = s.next; if (!m.data) { if (s.token === m.token) s.pending.delete(m.n); return; }      // 間に合わず見送られた断片。まだ要るなら、次の feed で頼み直す
     if (x && x.token === m.token) {                                    // 分けた音が今の位置までそろったら入れ替える
       m.data.forEach((b, p) => x.track.put(p, m.n, new Int16Array(b))); x.pending.delete(m.n); const d = this.e.decks[m.i], c = Math.floor(d.pos / PAGE);
       if (x.track.has(c) && (x.track.has(c + 1) || (c + 1) * PAGE >= x.track.frames)) { d.swap(x.track); Object.assign(s, { token: x.token, parts: x.parts, pending: x.pending, next: null }); this.port.postMessage({ t: 'parts', i: m.i, id: s.id }); } return;
@@ -70,8 +70,8 @@ class DJ extends AudioWorkletProcessor {
     const c = Math.floor(d.pos / PAGE); for (const k of [0, 1, -1, 2, 3, -2, 4, 5]) add(c + k);
     const pins = [...s.pins]; if (d.set != null) pins.push(d.set); if (d.loop.on) pins.push(d.loop.start); if (d.loopIn != null) pins.push(d.loopIn);     // IN の所の音は、OUT を押すまで手元に置く
     for (const p of pins) { const n = Math.floor(p / PAGE); add(n); add(n + 1); if (p % PAGE < 2000) add(n - 1); }
-    d.track.want.clear();
-    for (const [t, o] of [[d.track, s], ...(s.next ? [[s.next.track, s.next]] : [])]) { t.drop(keep); for (const n of keep) if (!t.has(n) && !o.pending.has(n)) { o.pending.add(n); this.io.postMessage({ i, id: s.id, token: o.token, n, parts: o.parts }); } }
+    d.track.want.clear(); this.turn++;      // at＝今の位置から何個先か、f＝何回目の頼みか。長い音源は、これを見て「今鳴らす所」から先に広げる
+    for (const [t, o] of [[d.track, s], ...(s.next ? [[s.next.track, s.next]] : [])]) { t.drop(keep); for (const n of keep) if (!t.has(n) && !o.pending.has(n)) { o.pending.add(n); this.io.postMessage({ i, id: s.id, token: o.token, n, parts: o.parts, at: n - c, f: this.turn }); } }
   }
   push() {
     const e = this.e;

@@ -4,8 +4,8 @@ const VS = `#version 300 es
 in vec2 p; void main(){ gl_Position=vec4(p,0.,1.); }`;
 const FS = `#version 300 es
 precision highp float; precision highp sampler2D; out vec4 o;
-uniform vec2 res; uniform float span, dpr, lock; uniform sampler2D ta, tb; uniform vec4 d[2]; uniform vec4 g[2]; uniform vec2 loop[2]; uniform float cue[18]; uniform vec3 col[2]; uniform vec3 bg;
-vec4 at(int i,float h){ if(h<0.||h>=d[i].y) return vec4(0.); int k=int(h); ivec2 q=ivec2(k&2047,k>>11); return i==0?texelFetch(ta,q,0):texelFetch(tb,q,0); }
+uniform vec2 res; uniform float span, dpr, lock; uniform sampler2D ta, tb; uniform vec4 d[2]; uniform vec4 g[2]; uniform ivec2 base; uniform vec2 loop[2]; uniform float cue[18]; uniform vec3 col[2]; uniform vec3 bg;
+vec4 at(int i,float h){ int k=int(floor(h))+(i==0?base.x:base.y); if(k<0||k>=int(d[i].y)) return vec4(0.); ivec2 q=ivec2(k&2047,k>>11); return i==0?texelFetch(ta,q,0):texelFetch(tb,q,0); }
 void main(){
   vec2 u=gl_FragCoord.xy/res; int i=u.y>=.5?0:1; float y=abs(u.y-.5)*2., px=2./res.y, x=u.x-.5, per=span*300.*d[i].z/res.x, h=d[i].x+x*res.x*per; vec3 c=bg;
   if(d[i].y>0.){
@@ -15,7 +15,7 @@ void main(){
     v=min(v*d[i].w,vec4(1.)); float m=max(v.w,.001), lo=pow(max(v.x,m*.35),.8)*.95, mi=pow(v.y,.85)*.8, hi=pow(v.z,.9)*.62; float yy=(y-.05)/.95, e=px*1.5;
     float dim=x<0.?.62:1.;
     c=mix(c,col[i]*.42*dim+bg*.3,smoothstep(lo+e,lo-e,yy)*step(0.,yy)); c=mix(c,col[i]*.9*dim,smoothstep(mi+e,mi-e,yy)*step(0.,yy)); c=mix(c,mix(col[i],vec3(1.),.72)*dim,smoothstep(hi+e,hi-e,yy)*step(0.,yy));
-    for(int k=0;k<9;k++){ float q=cue[i*9+k]; if(q<0.) continue; float w=abs(h-q)/per; vec3 m=k==0?vec3(1.):col[i]; if(w<1.1*dpr||(y>.86&&h>=q&&w<(k==0?14.:9.)*dpr*(1.-(1.-y)*3.))) c=m; }
+    for(int k=0;k<9;k++){ float q=cue[i*9+k]; if(q<-5e7) continue; float w=abs(h-q)/per; vec3 m=k==0?vec3(1.):col[i]; if(w<1.1*dpr||(y>.86&&h>=q&&w<(k==0?14.:9.)*dpr*(1.-(1.-y)*3.))) c=m; }
   }
   float cx=abs(x)*res.x; if(cx<1.*dpr) c=vec3(1.); else if(cx<10.*dpr) c+=vec3(1.)*lock*.32*(1.-cx/(10.*dpr)); if(abs(u.y-.5)*res.y<.6*dpr) c=mix(c,vec3(1.),.25);
   o=vec4(c,1.); }`;
@@ -30,7 +30,7 @@ export class Waves {
     const gl = this.gl, sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
     const p = (this.p = gl.createProgram()); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS)); gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); gl.useProgram(p);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.u = {}; for (const k of ['res', 'span', 'dpr', 'lock', 'ta', 'tb', 'd', 'g', 'loop', 'cue', 'col', 'bg']) this.u[k] = gl.getUniformLocation(p, k); this.tex = [0, 1].map(() => gl.createTexture()); [0, 1].forEach((i) => this.track(i, null)); gl.uniform1i(this.u.ta, 0); gl.uniform1i(this.u.tb, 1);
+    this.u = {}; for (const k of ['res', 'span', 'dpr', 'lock', 'ta', 'tb', 'd', 'g', 'loop', 'cue', 'col', 'bg', 'base']) this.u[k] = gl.getUniformLocation(p, k); this.tex = [0, 1].map(() => gl.createTexture()); [0, 1].forEach((i) => this.track(i, null)); gl.uniform1i(this.u.ta, 0); gl.uniform1i(this.u.tb, 1);
     const css = getComputedStyle(document.documentElement), rgb = (n) => { const h = css.getPropertyValue(n).trim(); return [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255); }; gl.uniform3fv(this.u.col, [...rgb('--a'), ...rgb('--b')]); gl.uniform3fv(this.u.bg, rgb('--surface'));
   }
   track(i, peaks) {
@@ -41,8 +41,10 @@ export class Waves {
   draw(ds, lock) {
     if (this.lost) return; const sig = ds.map((d) => [d.pos.toFixed(1), d.tempo, d.bpm, d.first, d.set, d.loop, d.cues.join()].join()).join('|') + this.span + lock; if (sig === this.sig) return; this.sig = sig;    // 変わらない時は描かない（電池のため）
     const gl = this.gl; if (!gl) return this.flat(ds); gl.viewport(0, 0, this.c.width, this.c.height); gl.uniform2f(this.u.res, this.c.width, this.c.height); gl.uniform1f(this.u.span, this.span); gl.uniform1f(this.u.dpr, this.dpr); gl.uniform1f(this.u.lock, lock);
-    gl.uniform4fv(this.u.d, ds.flatMap((d, i) => [d.pos / HOP, this.n[i], d.tempo, this.k[i]])); gl.uniform4fv(this.u.g, ds.flatMap((d) => [d.bpm ? (60 * 48000) / d.bpm / HOP : 0, d.first / HOP, 0, 0])); gl.uniform2fv(this.u.loop, ds.flatMap((d) => (d.loop ? d.loop.map((v) => v / HOP) : [0, 0])));
-    gl.uniform1fv(this.u.cue, ds.flatMap((d) => Array.from({ length: 9 }, (_, k) => { const v = k ? d.cues[k - 1] : d.set; return v == null ? -1 : v / HOP; }))); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // 画面のカードの計算は大きな数が苦手（1時間先では線がぶれる）。どの位置も「今の位置からの差」にして渡す
+    const base = ds.map((d) => Math.floor(d.pos / HOP)), near = (v, i) => v / HOP - base[i]; gl.uniform2iv(this.u.base, base);
+    gl.uniform4fv(this.u.d, ds.flatMap((d, i) => [d.pos / HOP - base[i], this.n[i], d.tempo, this.k[i]])); gl.uniform4fv(this.u.g, ds.flatMap((d, i) => { if (!d.bpm) return [0, 0, 0, 0]; const L = (60 * 48000) / d.bpm / HOP, f = near(d.first, i); return [L, f - Math.round(f / (4 * L)) * 4 * L, 0, 0]; })); gl.uniform2fv(this.u.loop, ds.flatMap((d, i) => (d.loop ? d.loop.map((v) => near(v, i)) : [0, 0])));
+    gl.uniform1fv(this.u.cue, ds.flatMap((d, i) => Array.from({ length: 9 }, (_, k) => { const v = k ? d.cues[k - 1] : d.set; return v == null ? -1e8 : near(v, i); }))); gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   flat(ds) {                       // 3D描画が使えない端末の予備。同じ印を、少し簡単な絵で出す
     const x = this.x, W = this.c.width, H = this.c.height, M = H / 2, css = getComputedStyle(document.documentElement), v = (n) => css.getPropertyValue(n).trim(), D = this.dpr || 1; x.globalAlpha = 1; x.fillStyle = v('--surface'); x.fillRect(0, 0, W, H);

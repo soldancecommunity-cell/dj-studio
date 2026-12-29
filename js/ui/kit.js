@@ -1,7 +1,7 @@
 // 画面の部品の道具：要素作り・押す・引く・バネ・下から出る板・お知らせ
 export const el = (tag, cls = '', ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) if (k != null) e.append(k); return e; };
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-export const time = (f) => { const s = Math.max(0, f / 48000); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
+export const time = (f) => { const s = Math.max(0, f / 48000), h = Math.floor(s / 3600); return `${h ? `${h}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}` : Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 // さわった瞬間に反応するボタン。演奏用なので、離すのを待たない（fire:'up' の時だけ離した時）

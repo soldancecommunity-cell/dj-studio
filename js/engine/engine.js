@@ -1,6 +1,6 @@
 // 2つのデッキとミキサーをまとめる。AudioWorklet はこれを薄く包むだけ。
-import { FxRack } from './fx.js?v=f87c896f'; import { Sampler } from './sampler.js?v=f87c896f';
-import { SR, Deck, IsolatorEQ, SweepFilter, Limiter, crossfade, syncDeck, beatGap } from './dsp.js?v=f87c896f';
+import { FxRack } from './fx.js?v=62129c9e'; import { Sampler } from './sampler.js?v=62129c9e';
+import { SR, Deck, IsolatorEQ, SweepFilter, Limiter, crossfade, syncDeck, beatGap } from './dsp.js?v=62129c9e';
 
 class Channel {
   constructor() { this.eq = new IsolatorEQ(); this.filter = new SweepFilter(); this.gain = 1; this.vol = 1; this.g = 1; this.v = 1; this.x = 1; this.cue = false; this.meter = 0; this.fx = new FxRack(); }
@@ -22,6 +22,8 @@ export class Engine {
     this.decks[i].tempo = t; this.follow[i] = null;
     if (this.follow[1 - i]) syncDeck(this.decks[1 - i], this.decks[i], { beats: false });
   }
+  // 曲の途中でBPMが変わった時：SYNC 中なら、合わせている方の速さと拍を合わせ直す
+  regrid(i) { for (const k of [i, 1 - i]) if (this.follow[k]) syncDeck(this.decks[k], this.decks[1 - k], this.follow[k]); }
   play(i) {
     const d = this.decks[i], m = this.decks[1 - i]; d.play();
     if (this.follow[i]?.beats && m.playing) syncDeck(d, m); else if (this.follow[1 - i]?.beats && m.playing) this.jump(i, d.pos);     // 基準の曲を後から鳴らしても拍がそろう
