@@ -1,5 +1,5 @@
 // 効果音のパッド。音はすべて DJ studio が計算で作る（だれの素材も使わない）。
-import { SR } from './dsp.js?v=1b166d44';
+import { SR } from './dsp.js?v=804896a9';
 export const SOUNDS = [['clap', '手拍子'], ['horn', 'ホーン'], ['rise', '上昇'], ['drop', '落下'], ['siren', '警報'], ['laser', 'ビーム'], ['roll', 'ロール'], ['boom', 'ドン']];
 export function makeSound(k) {
   let s = 77; const r = () => ((s = (s * 16807) % 2147483647) / 1073741823) - 1, T = 2 * Math.PI, dur = { clap: 0.35, horn: 1.1, rise: 4, drop: 2.2, siren: 2.4, laser: 0.45, roll: 2, boom: 1.6 }[k], n = Math.round(SR * dur), x = new Float32Array(n); let p = 0, lp = 0, hp = 0;

@@ -1,38 +1,62 @@
 // 画面と音の係のあいだ。画面はここだけを呼ぶ。
-import * as store from './store.js'; import { piece, pieces, pieceLen, slip } from './engine/long.js?v=1b166d44'; import { partAt } from './engine/analysis.js?v=1b166d44';
+import * as store from './store.js'; import { piece, pieces, pieceLen, slip } from './engine/long.js?v=804896a9'; import { partAt } from './engine/analysis.js?v=804896a9';
 const SR = 48000;
 export async function unzip(file) {                          // 圧縮していない zip だけを読む（Mac の道具が作る形）
   const b = new DataView(await file.arrayBuffer()), out = {}; let e = b.byteLength - 22; while (e >= 0 && b.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new Error('この zip は読めませんでした。');
   let p = b.getUint32(e + 16, true); for (let k = b.getUint16(e + 10, true); k > 0; k--) { const m = b.getUint16(p + 10, true), n = b.getUint32(p + 24, true), l = b.getUint16(p + 28, true), at = b.getUint32(p + 42, true), name = new TextDecoder().decode(new Uint8Array(b.buffer, p + 46, l)); if (m !== 0) throw new Error('この zip は読めませんでした。'); const s = at + 30 + b.getUint16(at + 26, true) + b.getUint16(at + 28, true); out[name] = new Blob([new Uint8Array(b.buffer, s, n)]); p += 46 + l + b.getUint16(p + 30, true) + b.getUint16(p + 32, true); } return out;
 }
-const PARTS = ['voice', 'drums', 'bass', 'other'], OPEN = 6, LONG = 600;      // OPEN＝小さくしまう時に広げておく曲の数、LONG＝これより長い音源は、広げずに少しずつ流す（秒）
+const PARTS = ['voice', 'drums', 'bass', 'other'], named = (how) => PARTS.map((p) => (how === 'fine' || how === 'fast' ? `${p}-${how}` : p)), OPEN = 6, LONG = 600;      // OPEN＝小さくしまう時に広げておく曲の数、LONG＝これより長い音源は、広げずに少しずつ流す（秒）
 const seconds = (file) => new Promise((ok) => { const a = new Audio(), u = URL.createObjectURL(file), end = (v) => { clearTimeout(t); URL.revokeObjectURL(u); a.onloadedmetadata = a.onerror = null; a.removeAttribute('src'); ok(v); }, t = setTimeout(() => end(0), 3000); a.preload = 'metadata'; a.onloadedmetadata = () => end(a.duration || 0); a.onerror = () => end(0); a.src = u; });
 export const audio = {
-  ctx: null, node: null, io: null, heavy: null, splitting: new Map(), ready: false, listeners: new Set(), last: null, lastAt: 0,
-  tracks: [null, null], parts: [['mix'], ['mix']], token: 0, jobs: new Map(), jobN: 0,
+  ctx: null, node: null, io: null, heavy: null, mill: null, splitting: new Map(), ready: false, listeners: new Set(), last: null, lastAt: 0,
+  tracks: [null, null], parts: [['mix'], ['mix']], how: ['', ''], token: 0, jobs: new Map(), jobN: 0,
 
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); },
   emit(m) { for (const f of this.listeners) f(m); },
   worker() {                                        // 読み書き係は、音を出す前から使える（取り込みのため）
     return (this.io ||= this.spawn());
   },
-  spawn() {
-    const w = new Worker(new URL('./io-worker.js?v=1b166d44', import.meta.url), { type: 'module' });
-    w.onmessage = ({ data: m }) => { if (m.re) { const j = this.jobs.get(m.re); this.jobs.delete(m.re); m.ok ? j.ok(m.v) : j.no(Object.assign(new Error(m.message), { name: m.name })); } else if (m.t === 'need') this.need(w, m); else this.emit(m); };
-    w.onerror = (e) => { for (const j of this.jobs.values()) j.no(new Error(e.message || '読み書き係が止まりました')); this.jobs.clear(); if (w === this.heavy) this.heavy = null; }; return w;
+  spawn(ai = false) {
+    const w = ai ? new Worker(new URL('./ai-worker.js?v=804896a9', import.meta.url), { type: 'module' }) : new Worker(new URL('./io-worker.js?v=804896a9', import.meta.url), { type: 'module' });
+    w.onmessage = ({ data: m }) => { if (m.re) { const j = this.jobs.get(m.re); this.jobs.delete(m.re); m.ok ? j?.ok(m.v) : j?.no(Object.assign(new Error(m.message), { name: m.name })); } else if (m.t === 'need') this.need(w, m); else if (m.t === 'split') this.milling(m); else this.emit(m); };
+    w.onerror = (e) => { for (const [re, j] of this.jobs) if (j.w === w) { this.jobs.delete(re); j.no(new Error(e.message || '読み書き係が止まりました')); } if (w === this.heavy) this.heavy = null; if (w === this.mill) this.mill = null; }; return w;
   },
   // 時間のかかる計算は別の係に任せる。演奏中の曲を読む係を待たせない
-  job(t, m = {}, move = []) { const re = ++this.jobN, w = t.startsWith('rec') ? (this.tape ||= this.spawn()) : ['save', 'split', 'sounds', 'part', 'mixdown', 'keep', 'index', 'scanOpen', 'scan', 'scanEnd', 'scanOff'].includes(t) ? (this.heavy ||= this.spawn()) : this.worker(); return new Promise((ok, no) => { this.jobs.set(re, { ok, no }); w.postMessage({ t, re, ...m }, move); }); },
-  async split(track) {
-    if (track.long) throw new Error('長い音源は分けられません。分けたい所だけを切り出して入れてください'); if (this.splitting.has(track.id)) return; const need = track.frames * 16 * 1.05, est = await navigator.storage?.estimate?.(); if (est?.quota && est.quota - est.usage < need) throw new Error(`空きが足りません。あと ${Math.ceil((need - est.quota + est.usage) / 1e6)}MB 必要です。`);
-    this.splitting.set(track.id, 0); try { const parts = await this.job('split', { id: track.id, frames: track.frames }); for (const part of parts) await store.put('stems', { trackId: track.id, part, how: 'easy' }); [0, 1].forEach((i) => { if (this.tracks[i]?.id === track.id) { this.parts[i] = parts; this.send('parts', i, { id: track.id, token: ++this.token, parts }); } }); } finally { this.splitting.delete(track.id); }
+  job(t, m = {}, move = []) { const re = ++this.jobN, w = t.startsWith('rec') ? (this.tape ||= this.spawn()) : ['gauge', 'cut'].includes(t) ? (this.mill ||= this.spawn(true)) : ['save', 'split', 'halt', 'sounds', 'part', 'mixdown', 'keep', 'index', 'scanOpen', 'scan', 'scanEnd', 'scanOff'].includes(t) ? (this.heavy ||= this.spawn()) : this.worker(); return new Promise((ok, no) => { this.jobs.set(re, { ok, no, w }); w.postMessage({ t, re, ...m }, move); }); },
+
+  // --- 声と伴奏を分ける。fine＝きれい・fast＝はやい（どちらも AI）、easy＝簡易（AI が動かない古い端末だけ）。1曲ずつ順番に ---
+  ai: null, half: new Map(), line: Promise.resolve(),       // ai＝この端末で AI が動くかと、曲1秒あたりの時間（秒）。half＝途中まで分けた曲
+  weak: () => (navigator.hardwareConcurrency || 2) < 4,
+  many() { const c = navigator.hardwareConcurrency || 2; return this.thrifty() || c < 4 ? 1 : c < 8 ? 2 : 3; },      // いくつ同時に計算するか
+  async gaugeAi() {                                          // はじめて分ける画面を開いた時に、この端末の速さを計る
+    if (this.ai || this.asked) return; this.asked = true; const rows = await store.all('settings'); for (const r of rows) if (r.key.startsWith('half:')) this.half.set(r.key.slice(5), r.v);
+    let g = 0; try { g = await this.job('gauge'); } catch {} if (!this.splitting.size) this.rest(); const n = this.many(), sec = (x) => (x / g) * (n > 1 ? 1.25 / n : 1); this.ai = { on: g > 0, fine: sec(29.5), fast: sec(4.1), ...rows.find((r) => r.key === 'ai')?.v }; this.emit({ t: 'ai' });
   },
+  rest() { this.mill?.terminate(); this.mill = null; },
+  milling(m) { const s = this.splitting.get(m.id); if (!s) return; if (m.get != null) { s.get = m.get; return; } s.get = null; if (m.v > s.v) s.v = m.v; const now = performance.now(); if (s.t0 == null) { s.t0 = now; s.v0 = s.v; } else if (s.v - s.v0 > 0.01) s.left = ((1 - s.v) * (now - s.t0)) / 1000 / (s.v - s.v0); if (m.k) { const v = { how: s.how, k: m.k, v: m.v }; this.half.set(m.id, v); store.put('settings', { key: `half:${m.id}`, v }).catch(() => {}); } },
+  async split(track, how = this.ai?.on ? 'fine' : 'easy') {
+    if (track.long) throw new Error('長い音源は分けられません。分けたい所だけを切り出して入れてください'); if (this.splitting.has(track.id)) return false; const id = track.id, s = { how, v: 0, left: this.ai?.[how] * (track.frames / SR), wait: true }; this.splitting.set(id, s);
+    const run = async () => { if (s.off) return null; const need = track.frames * 16 * 1.05 + (how === 'easy' ? 0 : 6e7), est = await navigator.storage?.estimate?.(); if (est?.quota && est.quota - est.usage < need) throw new Error(`空きが足りません。あと ${Math.ceil((need - est.quota + est.usage) / 1e6)}MB 必要です。`); if (s.off) return null; s.wait = false; return how === 'easy' ? this.job('split', { id, frames: track.frames }) : this.cut(track, s); }, mine = this.line.then(run, run); this.line = mine.catch(() => {});
+    try {
+      const parts = await Promise.race([mine, new Promise((ok) => (s.quit = () => ok(null)))]); if (!parts) return false; await store.puts('stems', PARTS.map((part) => ({ trackId: id, part, how }))); await this.forget(id);
+      const on = [0, 1].filter((i) => this.tracks[i]?.id === id), swap = on.map((i) => new Promise((ok) => { const off = this.on((m) => { if (m.t === 'parts' && m.i === i) { off(); ok(); } }); setTimeout(() => { off(); ok(); }, 9000); })); for (const i of on) { this.parts[i] = parts; this.how[i] = how; this.send('parts', i, { id, token: ++this.token, parts }); }
+      Promise.all(swap).then(() => this.job('unsplit', { id, keep: parts })).catch(() => {}); return true;      // 前に分けた音は、新しい音に入れ替わってから片付ける
+    } catch (e) { if (e.name !== 'Stop') throw e; if (!this.half.has(id)) await this.dropHalf(id); return false; } finally { if (this.splitting.get(id) === s) this.splitting.delete(id); if (![...this.splitting.values()].some((x) => x.how !== 'easy')) this.rest(); }
+  },
+  async cut(track, s) {
+    const h = this.half.get(track.id), from = h?.how === s.how ? h.k : 0, t0 = performance.now(), pace = () => this.mill?.postMessage({ t: 'pace', v: this.weak() && this.last?.d.some((d) => d.playing) ? 0.8 : 0 }), timer = setInterval(pace, 1000); s.v = from ? h.v : 0;
+    try { const p = await this.job('cut', { id: track.id, frames: track.frames, how: s.how, from, many: this.many() }); if (!from && s.t0) { const sec = (performance.now() - t0) / 1000 / (track.frames / SR); const was = (await store.get('settings', 'ai').catch(() => null))?.v; if (this.ai) this.ai[s.how] = sec; store.put('settings', { key: 'ai', v: { ...was, [s.how]: sec } }).catch(() => {}); } return p; } finally { clearInterval(timer); }
+  },
+  // やめる：すぐ止める。終わった所までは残すので、次は続きから始められる。dropHalf はその残りを消す
+  stopSplit(id) { const s = this.splitting.get(id); if (!s || s.off) return; s.off = true; if (s.wait) s.quit(); else if (s.how === 'easy') this.job('halt', { id }); else this.mill?.postMessage({ t: 'stop' }); },
+  async dropHalf(id) { await this.forget(id); const st = await store.by('stems', 'trackId', id); await this.job('unsplit', { id, keep: st.length ? named(st[0].how) : [] }); },
+  async forget(id) { this.half.delete(id); await store.del('settings', `half:${id}`); },
   recording: null,
   async record() {                                   // もう一度呼ぶと止めて保存する
     if (this.recording) { const r = this.recording, done = new Promise((ok) => (this.recDone = ok)); this.send('rec', 0, { on: false }); await Promise.race([done, new Promise((ok) => setTimeout(ok, 1500))]); this.recording = null; const f = await this.job('recEnd'); if (!f?.frames) { if (f) await this.job('recDel', { id: r.id }); return null; } const v = { id: r.id, at: r.at, frames: f.frames, bytes: f.bytes, name: new Date(r.at).toLocaleString('ja-JP', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }; await store.put('recordings', v); return v; }
     await this.start(); const id = crypto.randomUUID(); await this.job('recStart', { id }); this.recording = { id, at: Date.now(), t0: this.ctx.currentTime }; this.send('rec', 0, { on: true }); return true;
   },
-  async unsplit(id) { if (this.tracks.some((t) => t?.id === id)) throw new Error('デッキにのっている曲は変えられません。先にほかの曲をのせてください。'); for (const s of await store.by('stems', 'trackId', id)) await store.del('stems', [id, s.part]); await this.job('unsplit', { id }); },
+  async unsplit(id) { if (this.tracks.some((t) => t?.id === id)) throw new Error('デッキにのっている曲は変えられません。先にほかの曲をのせてください。'); if (this.splitting.has(id)) throw new Error('声と伴奏を分けている曲です。終わってからためしてください。'); for (const s of await store.by('stems', 'trackId', id)) await store.del('stems', [id, s.part]); await this.forget(id); await this.job('unsplit', { id }); },
   async sounds() { const own = await store.all('samples'); this.pads = await this.job('sounds'); for (const o of own) { const p = this.pads[o.pad]; if (p) Object.assign(p, { name: o.name, L: o.L, R: o.R, own: true }); } this.pads.forEach((p, k) => this.send('sound', 0, { id: k, L: p.L, R: p.R })); this.emit({ t: 'sounds' }); },
   async setSound(k, file) { let b; try { b = await new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 1, SR).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('この音は読めませんでした'); } const n = Math.min(b.length, SR * 30), L = b.getChannelData(0).slice(0, n), R = b.numberOfChannels > 1 ? b.getChannelData(1).slice(0, n) : L, name = file.name.replace(/\.[^.]+$/, '').slice(0, 24); await store.put('samples', { id: `pad${k}`, pad: k, name, L, R }); Object.assign(this.pads[k], { name, L, R, own: true }); this.send('sound', 0, { id: k, L, R }); this.emit({ t: 'sounds' }); },
 
@@ -45,7 +69,7 @@ export const audio = {
       if (navigator.audioSession) try { navigator.audioSession.type = 'playback'; } catch {}   // 消音スイッチが入っていても鳴らす
       this.ctx = new C({ sampleRate: SR, latencyHint: 512 / SR });      // 音の余裕は約0.01秒。いちばん小さくすると、古い iPad で重い瞬間に音が途切れる
       this.ctx.resume().catch(() => {});
-      await this.ctx.audioWorklet.addModule(new URL('./engine/worklet.js?v=1b166d44', import.meta.url));
+      await this.ctx.audioWorklet.addModule(new URL('./engine/worklet.js?v=804896a9', import.meta.url));
       this.node = new AudioWorkletNode(this.ctx, 'dj', { numberOfInputs: 0, outputChannelCount: [2] });
       this.node.port.onmessage = ({ data }) => { if (data.t === 'rec') { if (data.data.byteLength) this.tape.postMessage({ t: 'rec', data: data.data }, [data.data]); if (data.end) this.recDone?.(); return; } if (data.t === 'state') { this.last = data; this.lastAt = performance.now(); this.regrid(); } this.emit(data); };
       this.node.onprocessorerror = () => this.emit({ t: 'stopped' });
@@ -67,7 +91,7 @@ export const audio = {
     await this.start(); await this.ensure(track);
     const [cues, stems] = await Promise.all([store.by('cues', 'trackId', track.id), store.by('stems', 'trackId', track.id)]), set = cues.find((c) => c.n === 0)?.pos ?? null;
     this.tracks[i] = track; this.zone[i] = -1; for (const id of [...this.long.keys()]) if (!this.tracks.some((x) => x?.id === id)) { this.long.delete(id); this.job('shutLong', { id }); } const pins = cues.map((c) => c.pos);
-    this.send('load', i, { id: track.id, token: ++this.token, frames: track.frames, parts: this.parts[i] = stems.length === 4 ? ['voice', 'drums', 'bass', 'other'] : ['mix'], bpm: track.bpm, firstBeat: track.firstBeat, set, pins });
+    this.how[i] = stems.length === 4 ? stems[0].how : ''; this.send('load', i, { id: track.id, token: ++this.token, frames: track.frames, parts: this.parts[i] = stems.length === 4 ? named(stems[0].how) : ['mix'], bpm: track.bpm, firstBeat: track.firstBeat, set, pins });
     this.send('gain', i, { v: track.gain ?? 1 }); if (track.src) store.put('tracks', Object.assign(track, { usedAt: Date.now() })).then(() => this.trim()).catch(() => {}); return cues;
   },
   // 曲のしまい方：ふつうは広げた音（4分で約46MB）を置いておく。small（小さくしまう）の時は元のファイルを置き、最近使った曲だけ広げておく
@@ -122,8 +146,8 @@ export const audio = {
   // BPMが途中で変わる音源では、今の位置の区間の拍に切り替える
   regrid() { for (const i of [0, 1]) { const t = this.tracks[i], s = this.last.d[i]; if (!t?.map || s.id !== t.id) continue; const k = partAt(t.map, s.pos); if (k === this.zone[i]) continue; this.zone[i] = k; Object.assign(t, { bpm: t.map[k].bpm, firstBeat: t.map[k].firstBeat }); this.send('grid', i, { bpm: t.bpm, firstBeat: t.firstBeat, live: true }); } },
   // 最近使った曲だけ広げたままにする。デッキの曲・この端末で声を分けた曲は残す（分け直しに時間がかかる）
-  async trim(keep = OPEN) { if (!this.thrifty()) return; const [all, st, have] = await Promise.all([store.all('tracks'), store.all('stems'), this.job('list')]), easy = new Set(st.filter((x) => x.how === 'easy').map((x) => x.trackId)), on = new Set(have); let n = 0; for (const t of all.filter((x) => x.src && on.has(x.id) && !easy.has(x.id)).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0))) { if (this.tracks.some((x) => x?.id === t.id) || this.opening.has(t.id) || this.splitting.has(t.id)) { n++; continue; } if (++n > keep) await this.job('squeeze', { id: t.id }); } },
+  async trim(keep = OPEN) { if (!this.thrifty()) return; const [all, st, have, set] = await Promise.all([store.all('tracks'), store.all('stems'), this.job('list'), store.all('settings')]), easy = new Set([...st.filter((x) => x.how !== 'ai').map((x) => x.trackId), ...set.filter((x) => x.key.startsWith('half:')).map((x) => x.key.slice(5))]), on = new Set(have); let n = 0; for (const t of all.filter((x) => x.src && on.has(x.id) && !easy.has(x.id)).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0))) { if (this.tracks.some((x) => x?.id === t.id) || this.opening.has(t.id) || this.splitting.has(t.id)) { n++; continue; } if (++n > keep) await this.job('squeeze', { id: t.id }); } },
   async used() { const [all, st, have] = await Promise.all([store.all('tracks'), store.all('stems'), this.job('list')]), on = new Set(have); return all.reduce((s, t) => s + (t.src || 0) + (on.has(t.id) ? t.frames * 4 * (1 + st.filter((x) => x.trackId === t.id).length) : 0), 0); },
-  async remove(id) { if (this.tracks.some((t) => t?.id === id)) throw new Error('デッキにのっている曲は消せません。先にほかの曲をのせてください。'); await store.removeTrack(id); await this.job('remove', { id }); },
+  async remove(id) { if (this.tracks.some((t) => t?.id === id)) throw new Error('デッキにのっている曲は消せません。先にほかの曲をのせてください。'); if (this.splitting.has(id)) throw new Error('声と伴奏を分けている曲です。終わってから消してください。'); await store.removeTrack(id); this.half.delete(id); await this.job('remove', { id }); },
   peaks(id) { return this.job('peaks', { id }).then((b) => new Uint8Array(b)); },
 };

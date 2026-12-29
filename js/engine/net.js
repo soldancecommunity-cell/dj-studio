@@ -1,0 +1,99 @@
+// 声・ドラム・ベースを取り出す AI を動かす。計算の順番は自分で書いた物。数字は公開されている物を使う：
+// 「きれい」＝Demucs v4（Meta・MIT ライセンス）、「はやい」＝quick.js（Deezer Spleeter・MIT ライセンス）。表は「線の数 × 長さ」で、行の番地 p と行の間かく ld（どちらもメモリの番地と数）で表す。
+import { kernels, able } from './simd.js?v=804896a9'; import { fft } from './split.js?v=804896a9';
+export { able }; export const RATE = 44100, HOP = 1024, NF = 4096;
+const SEG = 343980, T = 336, KC = 256, NC = 336, GB = 16, CH = [48, 96, 192, 384], FQ = [2048, 512, 128, 32, 8], TL = [SEG, 85995, 21499, 5375, 1344], D = 512, HEADS = 8, TOK = T * 8, up4 = (n) => (n + 3) & ~3;
+const win = new Float64Array(NF); for (let i = 0; i < NF; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / NF);
+// メモリの貸し借りと、大きなかけ算
+export class Calc {
+  constructor(file, mb) {
+    const n = new DataView(file.buffer, file.byteOffset).getUint32(0, true); this.head = JSON.parse(new TextDecoder().decode(file.subarray(4, 4 + n))); this.data = file.subarray(4 + n);
+    this.m = new WebAssembly.Memory({ initial: mb * 16 }); this.k = kernels(this.m); this.F = new Float32Array(this.m.buffer); this.U = new Uint32Array(this.m.buffer); this.B = new Uint8Array(this.m.buffer); this.top = 0; this.free = [[1024, this.B.length - 1024]]; this.size = new Map(); this.peak = 0; this.used = 0;
+    this.s = this.get(256); this.tab = this.get(4 * 6400); this.zero = this.get(4 * (T + 64)); this.F.fill(0, this.zero >> 2, (this.zero >> 2) + T + 64); this.pb = this.get(KC * 64 * Math.ceil(NC / 16)); this.tmp = this.get(GB * 4 * 64); this.raw = this.get(768 * 3456 * 2);
+  }
+  // メモリの貸し借り（空いている所の表から切り出し、返したらくっつける）
+  get(b) { b = (b + 63) & ~63; const i = this.free.findIndex((f) => f[1] >= b); if (i < 0) throw new Error('メモリが足りません'); const f = this.free[i], p = f[0]; f[0] += b; f[1] -= b; if (!f[1]) this.free.splice(i, 1); this.size.set(p, b); this.used += b; this.peak = Math.max(this.peak, this.used); return p; }
+  put(...ps) { for (const p of ps) { const b = this.size.get(p); this.size.delete(p); this.used -= b; let i = this.free.findIndex((f) => f[0] > p); if (i < 0) i = this.free.length; this.free.splice(i, 0, [p, b]); const j = (x) => { const a = this.free[x], c = this.free[x + 1]; if (a && c && a[0] + a[1] === c[0]) { a[1] += c[1]; this.free.splice(x + 1, 1); } }; j(i); j(i - 1); } }
+  f(n) { const h = this.head[n]; return new Float32Array(this.data.buffer, this.data.byteOffset + h[2], h[0]); }
+  w(n, mul = 1) {                                             // 縮めた重みを小数に戻して置く
+    const [O, K, a, b, z] = this.head[n + '.weight'], o = up4(O), sc = new Float32Array(this.data.buffer, this.data.byteOffset + a, o), p = this.get(o * K * 4); this.B.set(this.data.subarray(b, b + o * K * z), this.raw);
+    for (let i = 0; i < o; i += 4) { for (let j = 0; j < 4; j++) this.F[(this.s >> 2) + j] = sc[i + j] * mul; this.k[z > 1 ? 'deq2' : 'deq'](K, this.raw + i * K * z, p + i * K * 4, this.s); } this.lent?.push(p); return p;
+  }
+  lend(f) { const was = this.lent, l = (this.lent = []); const r = f(); this.lent = was; this.put(...l); return r; }
+  rows(C, N) { const ld = up4(N) + 16, base = this.get(up4(C) * ld * 4 + 64); this.F.fill(0, base >> 2, (base >> 2) + up4(C) * ld); return { base, p: base + 32, ld, N, C }; }                                              // 前後に 0 の余白がある表
+  bias(t, b, N = t.N, mul = 1) { for (let c = 0; c < b.length; c++) { const a = (t.p >> 2) + c * t.ld; this.F.fill(b[c] * mul, a, a + N); } }
+  // out += W × 行の表（tab に番地が K 個）。st は列の間かく
+  mul(out, ld, O, N, K, W, st = 4) {
+    const { k, F, tab, pb, tmp } = this, nb = Math.ceil(O / 4), pack = (kc, k0, n, d) => (st === 4 ? k.pack(kc, tab + k0 * 4, n * 4, d) : k.packs(kc, tab + k0 * 4, n * st, st, d));
+    for (let n0 = 0; n0 < N; n0 += NC) { const nn = Math.min(NC, N - n0), np = Math.ceil(nn / 16); for (let k0 = 0; k0 < K; k0 += KC) { const kc = Math.min(KC, K - k0); for (let p = 0; p < np; p++) pack(kc, k0, n0 + p * 16, pb + p * kc * 64);
+      for (let g = 0; g < nb; g += GB) { const b = Math.min(GB, nb - g), w = W + (g * K + k0) * 16; for (let p = 0; p < np; p++) { const c = out + (n0 + p * 16) * 4 + g * 16 * ld, left = nn - p * 16; if (left >= 16) { k.tile(b, kc, w, pb + p * kc * 64, c, ld * 4, (K - kc) * 16); continue; }
+        F.fill(0, tmp >> 2, (tmp >> 2) + b * 64); k.tile(b, kc, w, pb + p * kc * 64, tmp, 64, (K - kc) * 16); for (let r = 0; r < b * 4; r++) for (let j = 0; j < left; j++) F[(c >> 2) + r * ld + j] += F[(tmp >> 2) + r * 16 + j]; } } } }
+  }
+  each(n, f) { const { U, tab } = this; for (let i = 0; i < n; i++) U[(tab >> 2) + i] = f(i); }
+  stat(rows, N) { const { F, k, s } = this; let a = 0, b = 0; for (const p of rows) for (let i = 0; i < N; i += 4096) { const n = Math.min(4096, N - i); k.sums(Math.ceil(n / 4), p + i * 4, s); for (let j = 0; j < 4; j++) { a += F[(s >> 2) + j]; b += F[(s >> 2) + 4 + j]; } } const n = rows.length * N, m = a / n; return [m, Math.sqrt(Math.max(0, b / n - m * m) + 1e-5)]; }
+  // 左右の音 → 高さごとの強さ（左の実数・虚数、右の実数・虚数）。put(線, 高さ, 時刻, 値)。範囲の外は折り返す
+  spec(L, R, frames, put) { const n = L.length, re = new Float64Array(NF), im = new Float64Array(NF), at = (i) => (i < 0 ? -i : i >= n ? 2 * n - 2 - i : i); for (let t = 0; t < frames; t++) { const o = t * HOP - 1536; for (let i = 0; i < NF; i++) { const j = at(o + i); re[i] = L[j] * win[i]; im[i] = R[j] * win[i]; } fft(re, im); for (let k = 0; k <= NF / 2; k++) { const j = (NF - k) & (NF - 1); put(k, t, (re[k] + re[j]) / 2, (im[k] - im[j]) / 2, (im[k] + im[j]) / 2, (re[j] - re[k]) / 2); } } }
+  unspec(n, frames, get, mul) { const out = [new Float32Array(n), new Float32Array(n)], re = new Float64Array(NF), im = new Float64Array(NF), v = [0, 0, 0, 0], g = mul / 1.5 / NF; for (let t = 0; t < frames; t++) { for (let b = 0; b <= NF / 2; b++) { get(b, t, v); const [a, c, d, e] = v; if (b && b < NF / 2) { re[b] = a - e; im[b] = c + d; re[NF - b] = a + e; im[NF - b] = d - c; } else { re[b] = a; im[b] = d; } } fft(re, im, true); const o = t * HOP - 1536; for (let i = Math.max(0, -o); i < NF && o + i < n; i++) { out[0][o + i] += re[i] * win[i] * g; out[1][o + i] += im[i] * win[i] * g; } } return out; }
+}
+export class Net extends Calc {
+  seg = SEG; lap = 34398;                                     // 1回の長さと、となりと重ねる長さ
+  constructor(file) { super(file, 160); }
+  gn(t, C, W, b) { const { F, k, s } = this, N = t.N, rows = Array.from({ length: C }, (_, c) => t.p + c * t.ld * 4), [m, d] = this.stat(rows, N), x = N & 3; rows.forEach((p, c) => { F[s >> 2] = W[c] / d; F[(s >> 2) + 1] = b[c] - (m * W[c]) / d; k.aff(Math.ceil(N / 4), p, s); if (x) F.fill(0, (p >> 2) + N, (p >> 2) + N + 4 - x); }); }
+  dw(n) { return [0, 1].map((j) => ({ a: this.w(`${n}.d${j}.0`), b: this.w(`${n}.d${j}.3`), f: ['0.bias', '1.weight', '1.bias', '3.bias', '4.weight', '4.bias', '6.scale'].map((x) => this.f(`${n}.d${j}.${x}`)) })); }
+  dconv(y, C, W) {
+    const { F, k, s } = this, N = y.N, H = C >> 3, n4 = Math.ceil(N / 4), h = this.rows(H, N), e = this.rows(2 * C, N); W.forEach(({ a, b, f }, j) => {
+      const d = 1 << j; this.bias(h, f[0]); this.each(C * 3, (i) => y.p + (((i / 3) | 0) * y.ld + ((i % 3) - 1) * d) * 4); this.mul(h.p, h.ld, H, N, C * 3, a); this.gn(h, H, f[1], f[2]); for (let c = 0; c < H; c++) k.gelu(n4, h.p + c * h.ld * 4);
+      this.bias(e, f[3]); this.each(H, (i) => h.p + i * h.ld * 4); this.mul(e.p, e.ld, 2 * C, N, H, b); this.gn(e, 2 * C, f[4], f[5]); for (let c = 0; c < C; c++) { F[s >> 2] = f[6][c]; k.glua(n4, e.p + c * e.ld * 4, e.p + (C + c) * e.ld * 4, y.p + c * y.ld * 4, s); } }); this.put(h.base, e.base);
+  }
+  // 1つの線を2倍に広げて、半分をもう半分の開き具合にする。tab(i, n0) は行の番地、dst(c, n0) は書く先
+  wide(C, N, K, W, b, tab, dst) { const M = 1344, z = { p: this.get(2 * C * M * 4), ld: M, N: M }; for (let n0 = 0; n0 < N; n0 += M) { const n = Math.min(M, N - n0); this.bias(z, b); this.each(K, (i) => tab(i, n0)); this.mul(z.p, M, 2 * C, n, K, W); for (let c = 0; c < C; c++) this.k.glu(Math.ceil(n / 4), z.p + c * M * 4, z.p + (C + c) * M * 4, dst(c, n0)); if (n & 3) for (let c = 0; c < C; c++) this.F.fill(0, (dst(c, n0) >> 2) + n, (dst(c, n0) >> 2) + up4(n)); } this.put(z.p); }
+  encF(i, x) { return this.lend(() => {                                                                                                                              // 高さの向きに 1/4 に縮める
+    const n = `encoder.${i}`, C = CH[i], I = i ? CH[i - 1] : 4, Fi = FQ[i], Fo = FQ[i + 1], y = this.rows(C, T), out = this.get(C * Fo * T * 4), W = this.w(n + '.conv'), R = this.w(n + '.rewrite'), d = this.dw(n), b = this.f(n + '.conv.bias'), r = this.f(n + '.rewrite.bias');
+    for (let f = 0; f < Fo; f++) { this.bias(y, b); this.each(I * 8, (q) => { const g = 4 * f - 2 + (q & 7); return g < 0 || g >= Fi ? this.zero : x + ((q >> 3) * Fi + g) * T * 4; }); this.mul(y.p, y.ld, C, T, I * 8, W); for (let c = 0; c < C; c++) this.k.gelu(T / 4, y.p + c * y.ld * 4); this.dconv(y, C, d); this.wide(C, T, C, R, r, (q, a) => y.p + (q * y.ld + a) * 4, (c, a) => out + ((c * Fo + f) * T + a) * 4); }
+    this.put(y.base); return out; }); }
+  encT(i, x) { return this.lend(() => {
+    const n = `tencoder.${i}`, C = CH[i], I = i ? CH[i - 1] : 2, N = TL[i + 1], y = this.rows(C, N), out = this.rows(C, N), W = this.w(n + '.conv'); this.bias(y, this.f(n + '.conv.bias')); this.each(I * 8, (q) => x.p + ((q >> 3) * x.ld + (q & 7) - 2) * 4); this.mul(y.p, y.ld, C, N, I * 8, W, 16); for (let c = 0; c < C; c++) this.k.gelu(Math.ceil(N / 4), y.p + c * y.ld * 4);
+    this.dconv(y, C, this.dw(n)); this.wide(C, N, C, this.w(n + '.rewrite'), this.f(n + '.rewrite.bias'), (q, a) => y.p + (q * y.ld + a) * 4, (c, a) => out.p + (c * out.ld + a) * 4); this.put(y.base); return out; }); }
+  decF(i, x, skip) { return this.lend(() => {                                                                                                                        // 高さの向きに 4倍に戻す
+    const { F, k } = this, n = `decoder.${i}`, C = CH[3 - i], O = i < 3 ? CH[2 - i] : 12, Fi = FQ[4 - i], Fo = Fi * 4, S = T + 8, R = this.get(C * 3 * S * 4), y = this.rows(C, T), z = this.get(O * 8 * T * 4), Wr = this.w(n + '.rewrite'), Wt = this.w(n + '.conv_tr'), d = this.dw(n), r = this.f(n + '.rewrite.bias'), b = this.f(n + '.conv_tr.bias');
+    k.acc((C * Fi * T) / 4, x, skip); this.put(x); const out = this.get(O * Fo * T * 4); for (let c = 0; c < O; c++) F.fill(b[c], (out >> 2) + c * Fo * T, (out >> 2) + (c + 1) * Fo * T); F.fill(0, R >> 2, (R >> 2) + C * 3 * S);
+    const load = (f) => { const q = (f + 3) % 3; for (let c = 0; c < C; c++) { const to = (R >> 2) + (c * 3 + q) * S + 4; if (f < Fi) F.copyWithin(to, (skip >> 2) + (c * Fi + f) * T, (skip >> 2) + (c * Fi + f + 1) * T); else F.fill(0, to, to + T); } }; load(0);
+    for (let f = 0; f < Fi; f++) { load(f + 1); this.wide(C, T, C * 9, Wr, r, (q, a) => { const c = (q / 9) | 0, m = q % 9; return R + ((c * 3 + ((f + ((m / 3) | 0) + 2) % 3)) * S + 3 + (m % 3) + a) * 4; }, (c, a) => y.p + (c * y.ld + a) * 4); this.dconv(y, C, d);
+      F.fill(0, z >> 2, (z >> 2) + O * 8 * T); this.each(C, (c) => y.p + c * y.ld * 4); this.mul(z, T, O * 8, T, C, Wt); for (let c = 0; c < O; c++) for (let q = 0; q < 8; q++) { const g = 4 * f + q - 2; if (g >= 0 && g < Fo) k.acc(T / 4, z + (c * 8 + q) * T * 4, out + (c * Fo + g) * T * 4); } }
+    if (i < 3) k.gelu((O * Fo * T) / 4, out); this.put(R, y.base, z, skip); return out; }); }
+  decT(i, x, skip) { return this.lend(() => {
+    const { F, k } = this, n = `tdecoder.${i}`, C = CH[3 - i], O = i < 3 ? CH[2 - i] : 6, N = TL[4 - i], L = TL[3 - i], y = this.rows(C, N); for (let c = 0; c < C; c++) k.acc(Math.ceil(N / 4), x.p + c * x.ld * 4, skip.p + c * skip.ld * 4); this.put(x.base);
+    this.wide(C, N, C * 3, this.w(n + '.rewrite'), this.f(n + '.rewrite.bias'), (q, a) => skip.p + (((q / 3) | 0) * skip.ld + (q % 3) - 1 + a) * 4, (c, a) => y.p + (c * y.ld + a) * 4); this.put(skip.base); this.dconv(y, C, this.dw(n));
+    const out = this.rows(O, L), M = 1344, z = this.get(O * 8 * M * 4), W = this.w(n + '.conv_tr'); this.bias(out, this.f(n + '.conv_tr.bias'));
+    for (let n0 = 0; n0 < N; n0 += M) { const m = Math.min(M, N - n0); F.fill(0, z >> 2, (z >> 2) + O * 8 * M); this.each(C, (c) => y.p + (c * y.ld + n0) * 4); this.mul(z, M, O * 8, m, C, W); for (let c = 0; c < O; c++) for (let q = 0; q < 8; q++) { const a = (z >> 2) + (c * 8 + q) * M, o = (out.p >> 2) + c * out.ld + 4 * n0 + q - 2, lo = -(4 * n0 + q - 2), hi = L + lo; for (let j = lo > 0 ? Math.ceil(lo / 4) : 0; j < m && j * 4 < hi; j++) F[o + j * 4] += F[a + j]; } }
+    if (i < 3) for (let c = 0; c < O; c++) k.gelu(Math.ceil(L / 4), out.p + c * out.ld * 4); this.put(y.base, z); return out; }); }
+  line(x, N, I, O, n) { const o = this.rows(O, N); this.lend(() => { const W = this.w(n); this.bias(o, this.f(n + '.bias')); this.each(I, (i) => x.p + i * x.ld * 4); this.mul(o.p, o.ld, O, N, I, W); }); return o; }        // 線の数を変える
+  ln(x, n) { const { F, k, s } = this, o = this.rows(D, x.N), W = this.f(n + '.weight'), b = this.f(n + '.bias'), q = this.get(D * 8); for (let i = 0; i < D; i++) { F[(q >> 2) + i * 2] = W[i]; F[(q >> 2) + i * 2 + 1] = b[i]; } F[s >> 2] = 1 / D; if (x.ld !== o.ld) throw new Error('ld'); for (let j = 0; j < x.N; j += 16) k.ln(D, x.p + j * 4, x.ld * 4, q, o.p + j * 4, s); this.put(q); return o; }
+  attend(x, q, v, n, gam) { this.lend(() => {                                                                                                                        // どの時刻のどの高さを見るかを決めて、混ぜる（8つの目）
+    const { F, k } = this, N = q.N, U = v.N, H = D / HEADS, nb = U / 4, P = this.get(U * 64), Ak = this.get(U * H * 4), Av = this.get(U * H * 4), Bq = this.get(H * 64); const [Q, K, V] = [[q, 'q', 1 / Math.sqrt(H)], [v, 'k', 1], [v, 'v', 1]].map(([t, l, m]) => { const o = this.rows(D, t.N), W = this.w(`${n}.${l}`, m); this.bias(o, this.f(`${n}.${l}.bias`), t.N, m); this.each(D, (i) => t.p + i * t.ld * 4); this.mul(o.p, o.ld, D, t.N, D, W); return o; }), O = this.rows(D, N);
+    for (let h = 0; h < HEADS; h++) {
+      this.each(H, (i) => K.p + (h * H + i) * K.ld * 4); for (let u = 0; u < nb; u++) k.pack4(H, this.tab, u * 16, Ak + u * H * 16); for (let d = 0; d < H; d += 4) { const r = [0, 1, 2, 3].map((j) => (V.p >> 2) + (h * H + d + j) * V.ld); let a = (Av >> 2) + d * U; for (let u = 0; u < U; u++) { F[a++] = F[r[0] + u]; F[a++] = F[r[1] + u]; F[a++] = F[r[2] + u]; F[a++] = F[r[3] + u]; } }
+      this.each(H, (i) => Q.p + (h * H + i) * Q.ld * 4); for (let t = 0; t < N; t += 16) { k.pack(H, this.tab, t * 4, Bq); F.fill(0, P >> 2, (P >> 2) + U * 16); k.tile(nb, H, Ak, Bq, P, 64, 0); k.soft(U, P); for (let u = 0; u < U; u += KC) { const c = Math.min(KC, U - u); k.tile(H / 4, c, Av + u * 16, P + u * 64, O.p + (h * H * O.ld + t) * 4, O.ld * 4, (U - c) * 16); } }
+    }
+    this.put(Q.base, K.base, V.base, P, Ak, Av, Bq); this.into(x, O, `${n}.out_proj`, D, gam); this.put(O.base); }); }
+  into(x, h, n, I, gam) { const { F, k, s } = this, W = this.w(n), b = this.f(n + '.bias'), M = NC, z = { p: this.get(D * M * 4), ld: M }; for (let a = 0; a < x.N; a += M) { this.bias(z, b, M); this.each(I, (i) => h.p + (i * h.ld + a) * 4); this.mul(z.p, M, D, M, I, W); for (let c = 0; c < D; c++) { F[s >> 2] = gam[c]; k.accm(M / 4, z.p + c * M * 4, x.p + (c * x.ld + a) * 4, s); } } this.put(z.p); }      // x += 倍率 × (W×h)
+  feed(x, n, l, gam) { this.lend(() => { const y = this.ln(x, `${n}.${l}`), W = this.w(n + '.linear1'), V = this.w(n + '.linear2'), b = this.f(n + '.linear1.bias'), b2 = this.f(n + '.linear2.bias'), { F, k, s } = this, M = NC, h = { p: this.get(2048 * M * 4), ld: M }, z = { p: this.get(D * M * 4), ld: M };
+    for (let a = 0; a < x.N; a += M) { this.bias(h, b, M); this.each(D, (i) => y.p + (i * y.ld + a) * 4); this.mul(h.p, M, 2048, M, D, W); k.gelu((2048 * M) / 4, h.p); this.bias(z, b2, M); this.each(2048, (i) => h.p + i * M * 4); this.mul(z.p, M, D, M, 2048, V); for (let c = 0; c < D; c++) { F[s >> 2] = gam[c]; k.accm(M / 4, z.p + c * M * 4, x.p + (c * x.ld + a) * 4, s); } } this.put(h.p, z.p, y.base); }); }
+  layer(x, n, y) { const q = this.ln(x, n + '.norm1'), v = y ? this.ln(y, n + '.norm2') : q; this.attend(x, q, v, `${n}.${y ? 'cross' : 'self'}_attn`, this.f(n + '.gamma_1.scale')); this.put(q.base); if (y) this.put(v.base); this.feed(x, n, y ? 'norm3' : 'norm2', this.f(n + '.gamma_2.scale')); this.gn(x, D, this.f(n + '.norm_out.weight'), this.f(n + '.norm_out.bias')); }
+  place(x, two) { const { F } = this, h = D / 2; for (let d = 0; d < D; d++) { const p = (x.p >> 2) + d * x.ld; if (!two) { const w = 1e4 ** (-(d % h) / (h - 1)), fn = d < h ? Math.cos : Math.sin; for (let t = 0; t < x.N; t++) F[p + t] += fn(t * w); continue; }
+    const w = Math.exp((-((d % h) & ~1) * Math.log(1e4)) / h), fn = d & 1 ? Math.cos : Math.sin; if (d < h) for (let t = 0; t < T; t++) { const a = fn(t * w); for (let f = 0; f < 8; f++) F[p + f * T + t] += a; } else for (let f = 0; f < 8; f++) { const a = fn(f * w); for (let t = 0; t < T; t++) F[p + f * T + t] += a; } } }   // 場所の印
+  // 左右の音（SEG 個ずつ）→ [声, ドラム, ベース] の左右。rest は合間に呼ぶ（休む・やめる用）
+  async run(L, R, rest = () => {}) {
+    const { F } = this, X = this.get(4 * 2048 * T * 4), x0 = X >> 2, H = 2048 * T; let s1 = 0, s2 = 0; this.spec(L, R, T, (k, t, ...v) => { if (k < 2048) for (let c = 0; c < 4; c++) { const y = v[c] / 64; F[x0 + c * H + k * T + t] = y; s1 += y; s2 += y * y; } });
+    const n = 4 * H, m = s1 / n, sd = Math.sqrt(Math.max(0, s2 - n * m * m) / (n - 1)), q = 1 / (1e-5 + sd); for (let i = x0; i < x0 + n; i++) F[i] = (F[i] - m) * q;
+    let a1 = 0, a2 = 0; for (let i = 0; i < SEG; i++) { a1 += L[i] + R[i]; a2 += L[i] * L[i] + R[i] * R[i]; } const mt = a1 / (2 * SEG), st = Math.sqrt(Math.max(0, a2 - 2 * SEG * mt * mt) / (2 * SEG - 1)), qt = 1 / (1e-5 + st), xt0 = this.rows(2, SEG); [L, R].forEach((v, c) => { const p = (xt0.p >> 2) + c * xt0.ld; for (let i = 0; i < SEG; i++) F[p + i] = (v[i] - mt) * qt; });
+    const sf = [], ss = []; let x = X, y = xt0; for (let i = 0; i < 4; i++) { const o = this.encF(i, x); if (!i) { this.put(X); const e = this.f('emb'); for (let f = 0; f < 512; f++) for (let c = 0; c < 48; c++) { const p = (o >> 2) + (c * 512 + f) * T, v = e[f * 48 + c]; for (let t = 0; t < T; t++) F[p + t] += v; } } sf.push(o); x = o; await rest(); }
+    for (let i = 0; i < 4; i++) { const o = this.encT(i, y); if (!i) this.put(xt0.base); ss.push(o); y = o; } await rest();
+    const u = this.line({ p: x, ld: TOK }, TOK, 384, D, 'channel_upsampler'), v = this.line(y, 1344, 384, D, 'channel_upsampler_t'), nx = this.ln(u, 'x.norm_in'), nt = this.ln(v, 'x.norm_in_t'); this.put(u.base, v.base); this.place(nx, true); this.place(nt, false);
+    for (let i = 0; i < 5; i++) { const a = `x.layers.${i}`, b = `x.layers_t.${i}`; if (i & 1) { const old = this.rows(D, TOK); F.copyWithin(old.p >> 2, nx.p >> 2, (nx.p >> 2) + D * nx.ld - 16); this.layer(nx, a, nt); await rest(); this.layer(nt, b, old); this.put(old.base); } else { this.layer(nx, a); await rest(); this.layer(nt, b); } await rest(); }
+    const dx = this.line(nx, TOK, D, 384, 'channel_downsampler'); y = this.line(nt, 1344, D, 384, 'channel_downsampler_t'); this.put(nx.base, nt.base); x = this.get(384 * TOK * 4); for (let c = 0; c < 384; c++) F.copyWithin((x >> 2) + c * TOK, (dx.p >> 2) + c * dx.ld, (dx.p >> 2) + c * dx.ld + TOK); this.put(dx.base);
+    for (let i = 0; i < 4; i++) { x = this.decF(i, x, sf.pop()); await rest(); }
+    const out = [0, 1, 2].map((k) => this.unspec(SEG, T, (b, t, v) => { for (let c = 0; c < 4; c++) v[c] = b < 2048 ? F[(x >> 2) + (k * 4 + c) * H + b * T + t] * sd + m : 0; }, 64));
+    this.put(x); await rest(); for (let i = 0; i < 4; i++) y = this.decT(i, y, ss.pop()); for (let k = 0; k < 3; k++) for (let c = 0; c < 2; c++) { const p = (y.p >> 2) + (k * 2 + c) * y.ld, o = out[k][c]; for (let i = 0; i < SEG; i++) o[i] += F[p + i] * st + mt; } this.put(y.base); return [out[2], out[0], out[1]];
+  }
+}
