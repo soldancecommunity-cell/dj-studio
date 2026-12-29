@@ -1,6 +1,6 @@
 // 音を出す係。計算は engine.js、曲の断片は読み書き係（io-worker）から直接受け取る。
-import { PAGE, PcmTrack } from './dsp.js?v=804896a9';
-import { Engine } from './engine.js?v=804896a9';
+import { PAGE, PcmTrack } from './dsp.js?v=f55cf81a';
+import { Engine } from './engine.js?v=f55cf81a';
 
 class DJ extends AudioWorkletProcessor {
   constructor() {

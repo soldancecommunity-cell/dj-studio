@@ -1,7 +1,9 @@
 // 使い方・録音した物・控え・オフライン対応
-import { MARK, inks, mark } from './mark.js'; import { el, sheet, toast, time } from './kit.js'; import * as store from '../store.js'; import { audio } from '../audio.js';
+import { MARK, inks, mark } from './mark.js'; import { el, sheet, toast, time } from './kit.js'; import * as store from '../store.js'; import { audio } from '../audio.js'; import { S } from '../state.js';
 const act = (cls, n, f) => { const b = el('button', cls, n); b.onclick = f; return b; };
 const ios = () => /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), app = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+// 別のページとして開くと、ホーム画面のアイコンからでは戻るボタンが無く、曲も止まる。だからアプリの中で見せる
+export function terms() { sheet('利用条件', (b) => { const p = el('div', 'terms', '読み込んでいます'); b.append(p); fetch('./licenses.txt').then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => (p.textContent = t)).catch(() => (p.textContent = '読めませんでした。アプリを開き直してください')); }); }
 export function guide(library) {
   sheet('使い方', (b, me) => {
     const item = (n, h, t) => el('div', 'row', el('span', 'no num', n), el('div', 't', el('div', 'wrap', h), el('small', '', t)));
@@ -38,6 +40,18 @@ export function splash() {                                   // アイコンか�
   if (!ios() || app()) return; const d = devicePixelRatio || 1, a = Math.min(screen.width, screen.height) * d, b = Math.max(screen.width, screen.height) * d, ink = inks();
   for (const [w, h, o] of [[a, b, 'portrait'], [b, a, 'landscape']]) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = ink.bg; x.fillRect(0, 0, w, h); x.translate(w / 2, h / 2); x.scale(MARK.k * d, MARK.k * d); mark(x, ink);
     const l = document.createElement('link'); l.rel = 'apple-touch-startup-image'; l.media = `(orientation: ${o})`; l.href = c.toDataURL('image/png'); document.head.append(l); c.width = c.height = 0; }
+}
+// 電波が無い時の準備。アプリ本体は自動で入る。声の分離の AI のデータ（約93MB）だけは、押した時に先に入れる
+const inside = async () => !('serviceWorker' in navigator) ? false : !!(await navigator.serviceWorker.getRegistration())?.active && !!(await caches.match('./js/app.js', { ignoreSearch: true })), lack = () => (audio.have.fine ? 0 : 53) + (audio.have.fast ? 0 : 40);
+async function fill() { try { if (await audio.prepare()) toast('声の分離も、電波なしで使えるようになりました'); } catch (e) { toast(e.name === 'NoNet' ? 'ネットにつながりませんでした。つながる所で、もう一度ためしてください' : `入れられませんでした（${e.message}）`, { bad: true, ms: 9000 }); } }
+export function ready() {
+  const s = el('small', ''), b = el('button', 'sec go', ''), r = el('div', 'row', el('div', 't', el('div', 'wrap', '電波が無い時の準備'), s), b); let ok = null, known = false; const see = () => inside().catch(() => false).then((v) => (ok = v)); see(); audio.gaugeAi().catch(() => {}).then(() => (known = true)); let k = 0; s.setAttribute('role', 'status');
+  b.onclick = () => (audio.getting ? audio.stopPrepare() : fill());
+  const f = () => { if (k++ && !r.isConnected) return; if (ok === false && k % 120 === 0) see(); const g = audio.getting, ai = audio.ai?.on, n = lack(), done = known && (!ai || !n), a = ok == null ? 'アプリ：確かめています' : ok ? 'アプリ：OK' : 'アプリ：まだ（ネットにつないで開き直してください）', v = !known ? '声の分離：確かめています' : g ? `声の分離：${g.off ? 'やめています' : g.wait ? '順番待ち' : `取り込み中 ${Math.floor(g.v * 100)}%`}` : done ? '声の分離：OK' : `声の分離：まだ（約${n}MBを先に入れておけます）`, t = `${a}／${v}`, m = g ? 'やめる' : done ? (ok ? '準備OK' : 'もう少し') : '入れる'; if (s.textContent !== t) s.textContent = t; if (b.textContent !== m) b.textContent = m; b.disabled = !known || (!g && done) || !!g?.off; requestAnimationFrame(f); }; f(); return r;
+}
+export async function early() {                              // 電波がある所で開いた時に、先に入れておくようにすすめる（入れるまで、3回だけ）
+  if (ios() && !app()) return; const n = (await store.get('settings', 'early'))?.v || 0; if (n >= 3) return; const wait = (ms) => new Promise((ok) => setTimeout(ok, ms)); await wait(9000); while (document.querySelector('.sheet') || document.getElementById('toast').className.includes('on') || S.editing || audio.last?.d.some((d) => d.playing)) await wait(4000);
+  await audio.gaugeAi().catch(() => {}); if (!audio.ai?.on || !lack() || audio.getting || !navigator.onLine) return; await store.put('settings', { key: 'early', v: n + 1 }); toast('声の分離も、先に準備しておくと電波なしで使えます', { act: `入れる（${lack()}MB）`, ms: 25000, fn: () => { fill(); toast('取り込んでいます。進み具合は「設定」で見られます'); } });
 }
 export function offline() {                                  // 一度開いたら、次からは電波が無くても開く
   if (!('serviceWorker' in navigator) || location.port === '48910') return; let had = !!navigator.serviceWorker.controller;
