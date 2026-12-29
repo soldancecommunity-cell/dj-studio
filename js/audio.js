@@ -1,5 +1,5 @@
 // 画面と音の係のあいだ。画面はここだけを呼ぶ。
-import * as store from './store.js'; import { piece, pieces, pieceLen, slip } from './engine/long.js?v=62129c9e'; import { partAt } from './engine/analysis.js?v=62129c9e';
+import * as store from './store.js'; import { piece, pieces, pieceLen, slip } from './engine/long.js?v=128fbfee'; import { partAt } from './engine/analysis.js?v=128fbfee';
 const SR = 48000;
 export async function unzip(file) {                          // 圧縮していない zip だけを読む（Mac の道具が作る形）
   const b = new DataView(await file.arrayBuffer()), out = {}; let e = b.byteLength - 22; while (e >= 0 && b.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new Error('この zip は読めませんでした。');
@@ -17,7 +17,7 @@ export const audio = {
     return (this.io ||= this.spawn());
   },
   spawn() {
-    const w = new Worker(new URL('./io-worker.js?v=62129c9e', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./io-worker.js?v=128fbfee', import.meta.url), { type: 'module' });
     w.onmessage = ({ data: m }) => { if (m.re) { const j = this.jobs.get(m.re); this.jobs.delete(m.re); m.ok ? j.ok(m.v) : j.no(Object.assign(new Error(m.message), { name: m.name })); } else if (m.t === 'need') this.need(w, m); else this.emit(m); };
     w.onerror = (e) => { for (const j of this.jobs.values()) j.no(new Error(e.message || '読み書き係が止まりました')); this.jobs.clear(); if (w === this.heavy) this.heavy = null; }; return w;
   },
@@ -45,7 +45,7 @@ export const audio = {
       if (navigator.audioSession) try { navigator.audioSession.type = 'playback'; } catch {}   // 消音スイッチが入っていても鳴らす
       this.ctx = new C({ sampleRate: SR, latencyHint: 512 / SR });      // 音の余裕は約0.01秒。いちばん小さくすると、古い iPad で重い瞬間に音が途切れる
       this.ctx.resume().catch(() => {});
-      await this.ctx.audioWorklet.addModule(new URL('./engine/worklet.js?v=62129c9e', import.meta.url));
+      await this.ctx.audioWorklet.addModule(new URL('./engine/worklet.js?v=128fbfee', import.meta.url));
       this.node = new AudioWorkletNode(this.ctx, 'dj', { numberOfInputs: 0, outputChannelCount: [2] });
       this.node.port.onmessage = ({ data }) => { if (data.t === 'rec') { if (data.data.byteLength) this.tape.postMessage({ t: 'rec', data: data.data }, [data.data]); if (data.end) this.recDone?.(); return; } if (data.t === 'state') { this.last = data; this.lastAt = performance.now(); this.regrid(); } this.emit(data); };
       this.node.onprocessorerror = () => this.emit({ t: 'stopped' });
@@ -61,7 +61,7 @@ export const audio = {
   pos(i) {
     const s = this.last?.d[i]; if (!s) return 0; if (!s.rate || this.ctx.state !== 'running') return s.pos;     // rate＝今の本当の速さ。止まりかけ・こすっている時も合う
     let p = Math.max(0, s.pos + (Math.min(120, performance.now() - this.lastAt) / 1000) * SR * s.rate);
-    if (s.loop && p >= s.loop[1] && s.pos < s.loop[1]) p = s.loop[0] + ((p - s.loop[0]) % (s.loop[1] - s.loop[0])); return p;
+    if (s.loop && p >= s.loop[1] && s.pos < s.loop[1]) p = s.loop[0] + ((p - s.loop[0]) % (s.loop[1] - s.loop[0])); const all = this.tracks[i]?.frames; if (s.repeat && s.playing && all && p >= all) p %= all; return p;
   },
   async load(i, track) {
     await this.start(); await this.ensure(track);

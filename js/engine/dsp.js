@@ -84,7 +84,7 @@ export class Deck {
     this.bpm = 0; this.firstBeat = 0;
     this.scratching = false; this.scratchTarget = 0; this.scratchRate = 0;
     this.gains = [1, 1, 1, 1]; this.gainsNow = [1, 1, 1, 1];
-    this.ended = false;
+    this.ended = false; this.repeat = false; this.wrapped = false;      // repeat＝最後まで行ったら最初から。曲を入れ替えても残る
   }
   load(track, { bpm = 0, firstBeat = 0, set = null } = {}) {
     this.track = track; this.bpm = bpm; this.firstBeat = firstBeat; this.set = set;
@@ -211,6 +211,8 @@ export class Deck {
       if (stretch) c = Math.min(c, this.segLeft);
       if (this.loop.on && adv > 0 && this.pos < this.loop.end) c = Math.min(c, Math.max(1, Math.ceil((this.loop.end - this.pos) / adv)));
 
+      if (adv > 0 && !this.scratching && this.pos < this.track.frames) c = Math.min(c, Math.max(1, Math.ceil((this.track.frames - this.pos) / adv)));      // 曲の終わりをまたがない（またぐと、無い所を読んで急に無音になる）
+
       for (let k = 0; k < c; k++) {
         let l = 0, r = 0, tl = 0, tr = 0;
         const fading = this.fadeLeft > 0;
@@ -239,7 +241,8 @@ export class Deck {
       if (this.scratching) { this.pos = Math.max(0, Math.min(this.track.frames - 1, this.pos)); this.readPos = this.pos; }
       if (this.loop.on && !this.scratching && this.pos >= this.loop.end)      // どんな理由で終わりを過ぎても、必ず中へ戻る（わざと後ろへ飛んだ時は、seek がループを切っている）
         this._jump(this.loop.start + ((this.pos - this.loop.end) % (this.loop.end - this.loop.start)), JUMP_FADE);
-      if (this.pos >= this.track.frames && !this.scratching) { this.playing = false; this._noBrake(); this.ended = true; this.pos = this.readPos = this.track.frames - 1; }
+      if (this.repeat && this.playing && !this.scratching && this.pos >= this.track.frames) { this._jump((this.pos - this.track.frames) % this.track.frames, 0); this.declick = true; this.wrapped = true; }      // 重ねずにすぐ続ける（すき間なし）。音の段差は declick がなめらかに消す
+      if (this.pos >= this.track.frames && !this.scratching) { this.playing = false; this._noBrake(); this.ended = true; this.pos = this.readPos = this.track.frames - 1; this.declick = true; }
     }
   }
 }

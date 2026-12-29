@@ -23,6 +23,8 @@ button,input,select{font:inherit;color:inherit}button{border:0;padding:0;backgro
 .head .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:var(--sm)}.head .time{font-size:var(--xs);color:var(--muted)}
 .head .over{height:42%;position:relative;touch-action:none}.head canvas{width:100%;height:100%;display:block}
 .head .now{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--text);left:0;will-change:transform}
+.head .flag{position:absolute;top:0;bottom:0;left:0;width:2px;margin-left:-1px;background:var(--mark);will-change:transform}.head .flag::after{content:'';position:absolute;top:0;left:2px;width:9px;height:9px;background:var(--mark);clip-path:polygon(0 0,100% 50%,0 100%)}.head .flag.end::after{left:-9px;transform:scaleX(-1)}
+.btn svg.line{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}.rep{container-type:size}.rep svg{width:min(56cqw,30px);height:min(46cqh,30px)}.rep small{font-size:min(var(--xs),21cqw);white-space:nowrap}
 .head.empty .title{color:var(--deck);justify-content:center}.head.empty .over{display:none}
 .wave{position:relative;border-radius:var(--r-md);overflow:hidden;background:var(--surface);touch-action:none}.wave canvas{width:100%;height:100%;display:block}
 .wave .hint{position:absolute;inset:0;background:var(--surface);display:grid;place-items:center;color:var(--muted);font-size:var(--sm);text-align:center;padding:16px;pointer-events:none}

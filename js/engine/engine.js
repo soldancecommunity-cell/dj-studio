@@ -1,6 +1,6 @@
 // 2つのデッキとミキサーをまとめる。AudioWorklet はこれを薄く包むだけ。
-import { FxRack } from './fx.js?v=62129c9e'; import { Sampler } from './sampler.js?v=62129c9e';
-import { SR, Deck, IsolatorEQ, SweepFilter, Limiter, crossfade, syncDeck, beatGap } from './dsp.js?v=62129c9e';
+import { FxRack } from './fx.js?v=128fbfee'; import { Sampler } from './sampler.js?v=128fbfee';
+import { SR, Deck, IsolatorEQ, SweepFilter, Limiter, crossfade, syncDeck, beatGap } from './dsp.js?v=128fbfee';
 
 class Channel {
   constructor() { this.eq = new IsolatorEQ(); this.filter = new SweepFilter(); this.gain = 1; this.vol = 1; this.g = 1; this.v = 1; this.x = 1; this.cue = false; this.meter = 0; this.fx = new FxRack(); }
@@ -49,6 +49,7 @@ export class Engine {
       }
       c.meter = Math.max(m, c.meter * 0.988);
     }
+    for (let i = 0; i < 2; i++) { const d = this.decks[i]; if (d.wrapped) { d.wrapped = false; if (this.follow[i] || this.follow[1 - i]) this.jump(i, d.pos); } }     // リピートで最初へ戻った時も、SYNC 中なら相手の拍にそろえる
     this.extra.process(L, R, n);
     for (let k = 0; k < n; k++) { L[k] *= this.master; R[k] *= this.master; }
     this.lim.process(L, R, n);
