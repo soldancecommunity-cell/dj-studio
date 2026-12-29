@@ -1,6 +1,6 @@
 // 2つのデッキとミキサーをまとめる。AudioWorklet はこれを薄く包むだけ。
-import { FxRack } from './fx.js?v=128fbfee'; import { Sampler } from './sampler.js?v=128fbfee';
-import { SR, Deck, IsolatorEQ, SweepFilter, Limiter, crossfade, syncDeck, beatGap } from './dsp.js?v=128fbfee';
+import { FxRack } from './fx.js?v=1b166d44'; import { Sampler } from './sampler.js?v=1b166d44';
+import { SR, Deck, IsolatorEQ, SweepFilter, Limiter, crossfade, syncDeck, beatGap } from './dsp.js?v=1b166d44';
 
 class Channel {
   constructor() { this.eq = new IsolatorEQ(); this.filter = new SweepFilter(); this.gain = 1; this.vol = 1; this.g = 1; this.v = 1; this.x = 1; this.cue = false; this.meter = 0; this.fx = new FxRack(); }

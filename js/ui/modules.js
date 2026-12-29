@@ -52,7 +52,7 @@ const F = {
   sync(i) { const n = button('', 'SYNC', () => actions.sync(i)); n.style.fontSize = 'var(--sm)'; return { el: n, tick() { const on = !!st(i)?.sync; n.classList.toggle('on', on); n.setAttribute('aria-pressed', on); } }; },
   tempo(i) { return slider('', { name: 'テンポ', home: 0.5, get: () => 0.5 + ((st(i)?.tempo ?? S.tempo[i]) - 1) / ((S.cfg.range * 2) / 100), set: (v) => { const t = 1 + (v - 0.5) * ((S.cfg.range * 2) / 100); if (S.d[i].track) { setTempo(i, t); if (st(i)) st(i).tempo = t; } }, show: () => `±${S.cfg.range}%` }); },
   set(i) { const s = el('small', 'num', '今を覚える'), n = button('', el('span', '', 'SET'), () => actions.set(i)); n.append(s); return { el: n, tick() { const p = st(i)?.set; text(s, p != null && S.d[i].track ? time(p) : '今を覚える'); } }; },
-  back(i) { const n = button('key', '戻る', () => actions.back(i)); n.append(el('small', '', 'SETへ')); return { el: n, tick() { n.disabled = !S.editing && !(S.d[i].track && st(i)?.set != null); } }; },
+  back(i) { const n = button('key', '戻る', () => actions.back(i)); const s = el('small', '', 'SETへ'); n.append(s); return { el: n, tick() { n.disabled = !S.editing && !S.d[i].track; text(s, S.d[i].track && st(i)?.set == null ? '最初へ' : 'SETへ'); } }; },      // SET が無ければ曲の最初へ
   disc: (i) => disc(i),
   io(i) { const io = inout(i); return { el: el('div', 'io', io.a, io.z), tick: io.tick }; },
   play(i) { const n = button('key', I.play, () => actions.play(i)); let was = null; return { el: n, tick() { const p = !!st(i)?.playing; if (p !== was) { was = p; n.innerHTML = p ? I.pause : I.play; n.classList.toggle('on', p); n.setAttribute('aria-label', p ? '止める' : '再生'); } } }; },

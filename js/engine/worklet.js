@@ -1,6 +1,6 @@
 // 音を出す係。計算は engine.js、曲の断片は読み書き係（io-worker）から直接受け取る。
-import { PAGE, PcmTrack } from './dsp.js?v=128fbfee';
-import { Engine } from './engine.js?v=128fbfee';
+import { PAGE, PcmTrack } from './dsp.js?v=1b166d44';
+import { Engine } from './engine.js?v=1b166d44';
 
 class DJ extends AudioWorkletProcessor {
   constructor() {
@@ -33,7 +33,7 @@ class DJ extends AudioWorkletProcessor {
       case 'seek': this.e.jump(m.i, m.p); this.feed(m.i); this.push(); break;
       case 'set': { const before = d.markSet(m.quantize); s.pins = [...s.pins, d.set]; this.port.postMessage({ t: 'set', i: m.i, id: s.id, p: d.set, before }); break; }
       case 'setTo': d.set = m.p; break;
-      case 'back': if (d.set != null) { this.e.jump(m.i, d.set); this.feed(m.i); } this.push(); break;
+      case 'back': if (d.track) { this.e.jump(m.i, d.set ?? 0); this.feed(m.i); } this.push(); break;      // SET が無ければ曲の最初へ
       case 'loopBeats': d.loopBeats(m.beats); s.pins = [...s.pins, d.loop.start]; this.feed(m.i); this.push(); break;
       case 'loopIn': d.markIn(m.quantize); this.feed(m.i); this.push(); break;
       case 'loopOut': if (!d.markOut(m.quantize)) this.port.postMessage({ t: 'noloop', i: m.i }); this.feed(m.i); this.push(); break;
@@ -69,8 +69,9 @@ class DJ extends AudioWorkletProcessor {
     const d = this.e.decks[i], s = this.slot[i]; if (!d.track || !this.io || !s.id) return;
     const last = Math.floor((d.track.frames - 1) / PAGE), keep = new Set(), add = (n) => { if (n >= 0 && n <= last) keep.add(n); };
     const c = Math.floor(d.pos / PAGE); for (const k of [0, 1, -1, 2, 3, -2, 4, 5]) add(c + k); if (d.repeat) { add(0); add(1); for (let n = last + 1; n <= c + 5; n++) add(n - last - 1); }      // リピート中は、曲の頭をいつも手元に置く
-    const pins = [...s.pins]; if (d.set != null) pins.push(d.set); if (d.loop.on) pins.push(d.loop.start); if (d.loopIn != null) pins.push(d.loopIn);     // IN の所の音は、OUT を押すまで手元に置く
+    const pins = [...s.pins]; pins.push(d.set ?? 0); if (d.loop.on) pins.push(d.loop.start); if (d.loopIn != null) pins.push(d.loopIn);     // IN の所の音は、OUT を押すまで手元に置く
     for (const p of pins) { const n = Math.floor(p / PAGE); add(n); add(n + 1); if (p % PAGE < 2000) add(n - 1); }
+    if (d.fadeLeft > 0) { const n = Math.floor(d.tailPos / PAGE); add(n - 1); add(n); add(n + 1); }      // 飛んだ直後は、前の場所の音が消え終わるまで手元に残す（先に捨てると一瞬欠ける）
     d.track.want.clear(); this.turn++;      // at＝今の位置から何個先か、f＝何回目の頼みか。長い音源は、これを見て「今鳴らす所」から先に広げる
     for (const [t, o] of [[d.track, s], ...(s.next ? [[s.next.track, s.next]] : [])]) { t.drop(keep); for (const n of keep) if (!t.has(n) && !o.pending.has(n)) { o.pending.add(n); this.io.postMessage({ i, id: s.id, token: o.token, n, parts: o.parts, at: n - c, f: this.turn }); } }
   }

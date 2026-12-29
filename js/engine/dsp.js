@@ -112,7 +112,7 @@ export class Deck {
     this.set = Math.max(0, p);
     return before;
   }
-  backToSet() { if (this.set == null) return false; this.seek(this.set); return true; }  // 鳴っていれば鳴ったまま、止まっていれば止まったまま
+  backToSet() { this.seek(this.set ?? 0); }  // SET が無ければ曲の最初へ。鳴っていれば鳴ったまま、止まっていれば止まったまま
   setLoop(start, end) { if (end - start < ms(5)) return; this.loop = { on: true, start, end }; this.loopIn = null; }
   loopBeats(beats) {
     const b = this.beatLen || SR / 2;

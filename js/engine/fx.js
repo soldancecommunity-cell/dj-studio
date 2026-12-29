@@ -1,5 +1,5 @@
 // エフェクト8種。切っている時は音に一切さわらない。拍に合わせる物は、デッキの拍から長さを決める。
-import { SR } from './dsp.js?v=128fbfee';
+import { SR } from './dsp.js?v=1b166d44';
 export const FX = ['echo', 'reverb', 'flanger', 'phaser', 'gate', 'roll', 'crush', 'noise'];
 const lerp = (b, m, p) => { const i = Math.floor(p), f = p - i; return b[i & m] * (1 - f) + b[(i + 1) & m] * f; };
 class Echo {
