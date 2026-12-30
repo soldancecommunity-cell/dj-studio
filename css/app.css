@@ -58,7 +58,8 @@ button,input,select{font:inherit;color:inherit}button{border:0;padding:0;backgro
 .btn.next{box-shadow:inset 0 0 0 2px var(--deck)}.io{display:grid;grid-template-columns:1fr 1fr;gap:4px;container-type:inline-size}.io .btn{font-size:clamp(12px,14cqw,var(--base));border-radius:var(--r-sm)}.io .btn.has{background:color-mix(in srgb,var(--deck) 34%,var(--raised))}.io .btn.has small{color:var(--text)}
 .spin{display:flex;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)}.sl.wide{flex:1;height:52px}.sl.wide .cap{top:20px}.spin .sec{height:52px;min-width:96px}
 .disc{position:relative;display:grid;place-items:center;touch-action:none;cursor:grab}.disc.held{cursor:grabbing}.pl{position:relative;flex:none}.pl>*{position:absolute;inset:0;width:100%;height:100%;will-change:transform}.pl .arm{transform-origin:93% 7%}.pl i{border-radius:50%;opacity:0;box-shadow:inset 0 0 0 2px var(--deck),0 0 6px var(--deck);will-change:opacity}.disc.empty .pl>:nth-child(2){opacity:.35}
-@media (prefers-reduced-motion:reduce){.btn,#toast{transition:none}}
+.btn.holding{position:relative}.btn.holding::after{content:"";position:absolute;inset:auto 0 0;height:3px;background:currentColor;transform-origin:0 0;animation:hold .36s .12s linear both}@keyframes hold{from{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){.btn,#toast{transition:none}.btn.holding::after{content:none}}
 @media (prefers-contrast:more){.btn,.head,.sl,.wave,.mix{border:1px solid var(--border-input)}}
 .fxp{position:relative}.fxp i{position:absolute;inset:auto 0 0 0;height:5px;background:var(--deck);transform-origin:left;opacity:.55}.fxp.on i{background:var(--on);opacity:.8}.fxp span,.fxp small{position:relative}
 .tab1{flex:none;height:44px!important;font-size:var(--sm)!important;background:none!important}.pg .btn span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}

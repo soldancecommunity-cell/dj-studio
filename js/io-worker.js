@@ -1,6 +1,6 @@
 // 読み書き係：曲を端末の中にしまい、解析し、鳴らす分だけ断片で渡す。
-import { PAGE } from './engine/dsp.js?v=f55cf81a'; import { wavHead, dir, write } from './io-worker-head.js?v=f55cf81a';
-import { index, pcm } from './engine/long.js?v=f55cf81a'; import { analyze, LongScan } from './engine/analysis.js?v=f55cf81a'; import { Splitter, PARTS } from './engine/split.js?v=f55cf81a'; import { SOUNDS, makeSound } from './engine/sampler.js?v=f55cf81a';
+import { PAGE } from './engine/dsp.js?v=6143b439'; import { wavHead, dir, write } from './io-worker-head.js?v=6143b439';
+import { index, pcm } from './engine/long.js?v=6143b439'; import { analyze, LongScan } from './engine/analysis.js?v=6143b439'; import { Splitter, PARTS } from './engine/split.js?v=6143b439'; import { SOUNDS, makeSound } from './engine/sampler.js?v=6143b439';
 
 const files = new Map(), halts = new Set(); let audio = null, sum = null, tape = null;
 function record(data) {                                     // 5秒ごとに長さを書き直す。途中でアプリが落ちても、そこまでは聴ける

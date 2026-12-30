@@ -1,6 +1,6 @@
 // 音を出す係。計算は engine.js、曲の断片は読み書き係（io-worker）から直接受け取る。
-import { PAGE, PcmTrack } from './dsp.js?v=f55cf81a';
-import { Engine } from './engine.js?v=f55cf81a';
+import { PAGE, PcmTrack } from './dsp.js?v=6143b439';
+import { Engine } from './engine.js?v=6143b439';
 
 class DJ extends AudioWorkletProcessor {
   constructor() {
@@ -31,10 +31,14 @@ class DJ extends AudioWorkletProcessor {
       case 'play': this.e.play(m.i); this.push(); break;
       case 'pause': d.pause(); this.push(); break;
       case 'seek': this.e.jump(m.i, m.p); this.feed(m.i); this.push(); break;
-      case 'set': { const before = d.markSet(m.quantize); s.pins = [...s.pins, d.set]; this.port.postMessage({ t: 'set', i: m.i, id: s.id, p: d.set, before }); break; }
+      case 'set': { const before = d.markSet(m.quantize, m.held ? s.mark : undefined); s.pins = [...s.pins, d.set]; this.port.postMessage({ t: 'set', i: m.i, id: s.id, p: d.set, before }); break; }
+      case 'mark': s.mark = d.pos; break;                        // SET をさわった瞬間の場所。長押しで消すのか、覚え直すのかは、離した時に決まる
+      case 'unset': { const before = d.set; d.set = null; if (before != null) this.port.postMessage({ t: 'set', i: m.i, id: s.id, p: null, before }); this.push(); break; }
       case 'setTo': d.set = m.p; break;
       case 'back': if (d.track) { this.e.jump(m.i, d.set ?? 0); this.feed(m.i); } this.push(); break;      // SET が無ければ曲の最初へ
       case 'loopBeats': d.loopBeats(m.beats); s.pins = [...s.pins, d.loop.start]; this.feed(m.i); this.push(); break;
+      case 'loopClear': d.exitLoop(); d.loopIn = null; if (m.keep != null) s.pins = [...s.pins, m.keep]; this.push(); break;      // keep＝「元に戻す」に備えて、始まりの音は手元に残す
+      case 'loopTo': if (m.loop) d.setLoop(...m.loop); else d.loopIn = m.loopIn; this.feed(m.i); this.push(); break;
       case 'loopIn': d.markIn(m.quantize); this.feed(m.i); this.push(); break;
       case 'loopOut': if (!d.markOut(m.quantize)) this.port.postMessage({ t: 'noloop', i: m.i }); this.feed(m.i); this.push(); break;
       case 'brake': for (const x of this.e.decks) x.brake = m.v; break;

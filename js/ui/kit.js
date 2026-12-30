@@ -5,10 +5,11 @@ export const time = (f) => { const s = Math.max(0, f / 48000), h = Math.floor(s 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 // さわった瞬間に反応するボタン。演奏用なので、離すのを待たない（fire:'up' の時だけ離した時）
-export function button(cls, label, fn, { fire = 'down', hold, release } = {}) {
-  const b = el('button', `btn ${cls}`); b.type = 'button'; if (typeof label === 'string') b.innerHTML = label; else b.append(label); let timer = 0, held = false, id = null;
-  b.addEventListener('pointerdown', (e) => { if (b.disabled || id !== null || e.button > 0) return; id = e.pointerId; try { b.setPointerCapture(id); } catch {} b.classList.add('down'); held = false; if (fire === 'down') fn(e); if (hold) timer = setTimeout(() => { held = true; b.classList.remove('down'); hold(); }, 480); });
-  const end = (e, ok) => { if (e.pointerId !== id) return; id = null; clearTimeout(timer); b.classList.remove('down'); if (release) release(); if (ok && fire === 'up' && !held) { const r = b.getBoundingClientRect(); if (e.clientX > r.left - 10 && e.clientX < r.right + 10 && e.clientY > r.top - 10 && e.clientY < r.bottom + 10) fn(e); } };
+// arm＝さわった瞬間に聞く。長押しで消せる物が、もうある時だけ真を返す（無い時は長押ししても何も起きない）。'late' を返すと、fn は離した時に動く（長押しで消す時に、先に fn が動かないように）
+export function button(cls, label, fn, { fire = 'down', hold, release, arm } = {}) {
+  const b = el('button', `btn ${cls}`); b.type = 'button'; if (typeof label === 'string') b.innerHTML = label; else b.append(label); let timer = 0, held = false, id = null, late = false;
+  b.addEventListener('pointerdown', (e) => { if (b.disabled || id !== null || e.button > 0) return; id = e.pointerId; try { b.setPointerCapture(id); } catch {} b.classList.add('down'); held = false; const can = arm ? arm() : true; late = can === 'late'; if (fire === 'down' && !late) fn(e); if (hold && can) { b.classList.add('holding'); timer = setTimeout(() => { held = true; b.classList.remove('down', 'holding'); hold(); }, 480); } });
+  const end = (e, ok) => { if (e.pointerId !== id) return; id = null; clearTimeout(timer); b.classList.remove('down', 'holding'); if (release) release(); if (ok && (fire === 'up' || late) && !held) { const r = b.getBoundingClientRect(); if (e.clientX > r.left - 10 && e.clientX < r.right + 10 && e.clientY > r.top - 10 && e.clientY < r.bottom + 10) fn(e, late); } };
   b.addEventListener('pointerup', (e) => end(e, true)); b.addEventListener('pointercancel', (e) => end(e, false));
   b.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && !b.disabled) { e.preventDefault(); fn(e); if (release) setTimeout(release, 120); } }); return b;
 }

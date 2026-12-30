@@ -8,7 +8,8 @@ export function guide(library) {
   sheet('使い方', (b, me) => {
     const item = (n, h, t) => el('div', 'row', el('span', 'no num', n), el('div', 't', el('div', 'wrap', h), el('small', '', t)));
     if (ios() && !app()) b.append(el('div', 'note', el('strong', '', '先にホーム画面へ追加してください'), el('p', '', 'Safariの「共有」（□に↑。見えない時はアドレスの左のボタンの中）→「表示を増やす」→「ホーム画面に追加」。追加したアイコンから開くと、電波が無くても使えます。Safariで入れた曲はアイコンの方には移らないので、曲は追加した後に入れてください。')));
-    b.append(item('1', '曲をのせる', '左右の「＋ 曲を選ぶ」から。曲が無い時は、練習用の曲を2つ作れます。'), item('2', 'SET と 戻る', 'SETで今の位置を覚え、「戻る」でそこへ飛びます。SETが無い時の「戻る」は曲の最初へ。上の小さな波形にも旗で出ます。曲を閉じても残ります。'), item('3', 'ループとリピート', '一部をくり返すなら、始まりで「IN」、終わりで「OUT」。「リピート」は、最後まで行ったら最初から流します。'), item('4', 'つなぐ', 'SYNCで速さと拍がそろいます。波形が上下でつながって見えたら合っています。'), item('5', 'ターンテーブル', '回すと曲をこすれます。止める時の音の下がり方は、「設定」で変えられます。'), item('6', '長押し', 'BPMは拍の直し、キューは消す、「音」は自分の音に変える、が出ます。'), item('7', '配置を変える', '上の「配置」で、ボタンの場所と大きさを変えて名前を付けて残せます。'), item('8', '1時間以上の音源', 'MP3・M4A・WAVならそのまま入ります。上の小さな波形をなぞると移動し、指を下へ離すほど細かく動きます。'));
+    b.append(item('1', '曲をのせる', '左右の「＋ 曲を選ぶ」から。曲が無い時は、練習用の曲を2つ作れます。'), item('2', 'SET と 戻る', 'SETで今の位置を覚え、「戻る」でそこへ飛びます。SETが無い時の「戻る」は曲の最初へ。上の小さな波形にも旗で出ます。曲を閉じても残ります。'), item('3', 'ループとリピート', '一部をくり返すなら、始まりで「IN」、終わりで「OUT」。「リピート」は、最後まで行ったら最初から流します。'), item('4', 'つなぐ', 'SYNCで速さと拍がそろいます。波形が上下でつながって見えたら合っています。'), item('5', 'ターンテーブル', '回すと曲をこすれます。止める時の音の下がり方は、「設定」で変えられます。'), item('6', '長押し', 'SET・IN・OUT・キューは、長押しで消えます（すぐ後なら「元に戻す」が出ます）。BPMは拍の直し、「音」は自分の音に変える、が出ます。'), item('7', '配置を変える', '上の「配置」で、ボタンの場所と大きさを変えて名前を付けて残せます。'), item('8', '1時間以上の音源', 'MP3・M4A・WAVならそのまま入ります。上の小さな波形をなぞると移動し、指を下へ離すほど細かく動きます。'));
+    if (matchMedia('(pointer: fine)').matches && !ios()) b.append(item('9', 'Mac で使う時', '曲のファイルは、画面に落としても入ります（左半分に落とすと左、右半分なら右）。キーは、左が Q 再生・W SET・E 戻る・R SYNC・A IN・S OUT、右が P 再生・O SET・I 戻る・U SYNC・K IN・L OUT。'));
     b.append(el('div', 'acts', act('pri', '曲を選ぶ', () => { me.close(); library(0); }), act('sec', '閉じる', () => me.close())));
   }, { short: true });
 }
@@ -42,7 +43,7 @@ export function splash() {                                   // アイコンか�
     const l = document.createElement('link'); l.rel = 'apple-touch-startup-image'; l.media = `(orientation: ${o})`; l.href = c.toDataURL('image/png'); document.head.append(l); c.width = c.height = 0; }
 }
 // 電波が無い時の準備。アプリ本体は自動で入る。声の分離の AI のデータ（約93MB）だけは、押した時に先に入れる
-const inside = async () => !('serviceWorker' in navigator) ? false : !!(await navigator.serviceWorker.getRegistration())?.active && !!(await caches.match('./js/app.js', { ignoreSearch: true })), lack = () => (audio.have.fine ? 0 : 53) + (audio.have.fast ? 0 : 40);
+const packed = location.protocol === 'djstudio:', inside = async () => packed ? true : !('serviceWorker' in navigator) ? false : !!(await navigator.serviceWorker.getRegistration())?.active && !!(await caches.match('./js/app.js', { ignoreSearch: true })), lack = () => (audio.have.fine ? 0 : 53) + (audio.have.fast ? 0 : 40);
 async function fill() { try { if (await audio.prepare()) toast('声の分離も、電波なしで使えるようになりました'); } catch (e) { toast(e.name === 'NoNet' ? 'ネットにつながりませんでした。つながる所で、もう一度ためしてください' : `入れられませんでした（${e.message}）`, { bad: true, ms: 9000 }); } }
 export function ready() {
   const s = el('small', ''), b = el('button', 'sec go', ''), r = el('div', 'row', el('div', 't', el('div', 'wrap', '電波が無い時の準備'), s), b); let ok = null, known = false; const see = () => inside().catch(() => false).then((v) => (ok = v)); see(); audio.gaugeAi().catch(() => {}).then(() => (known = true)); let k = 0; s.setAttribute('role', 'status');
@@ -54,6 +55,6 @@ export async function early() {                              // 電波がある�
   await audio.gaugeAi().catch(() => {}); if (!audio.ai?.on || !lack() || audio.getting || !navigator.onLine) return; await store.put('settings', { key: 'early', v: n + 1 }); toast('声の分離も、先に準備しておくと電波なしで使えます', { act: `入れる（${lack()}MB）`, ms: 25000, fn: () => { fill(); toast('取り込んでいます。進み具合は「設定」で見られます'); } });
 }
 export function offline() {                                  // 一度開いたら、次からは電波が無くても開く
-  if (!('serviceWorker' in navigator) || location.port === '48910') return; let had = !!navigator.serviceWorker.controller;
+  if (packed || !('serviceWorker' in navigator) || location.port === '48910') return; let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js').then((r) => { const ask = (w) => toast('新しい版があります', { act: '更新する', ms: 20000, fn: () => { if (audio.last?.d.some((d) => d.playing)) return toast('曲を止めてから更新してください'); w.postMessage('go'); navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); } }); if (r.waiting && had) ask(r.waiting); r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed' && had) ask(w); if (w.state === 'activated' && !had) { had = true; toast('電波が無くても使えるようになりました'); } }); }); }).catch((e) => console.warn(e));
 }

@@ -4,9 +4,13 @@ const I = { play: '<svg viewBox="0 0 24 24"><path d="M7 4.6c0-1 1-1.6 1.9-1.1l11
   repeat: '<svg viewBox="0 0 24 24" class="line"><path d="M4 11.5V10a3.5 3.5 0 0 1 3.5-3.5H19M20 12.5V14a3.5 3.5 0 0 1-3.5 3.5H5"/><path d="M16 3.2l3.3 3.3L16 9.8M8 14.2l-3.3 3.3L8 20.8"/></svg>' };
 const st = (i) => audio.last?.d[i]; const text = (n, v) => { if (n.textContent !== v) n.textContent = v; }; const need = (i) => { if (S.d[i].track) return true; toast(`${i ? '右' : '左'}のデッキに、先に曲をのせてください`); return false; };
 export const actions = {
-  play(i) { if (!need(i)) return; audio.send(st(i)?.playing ? 'pause' : 'play', i); }, back(i) { if (need(i)) audio.send('back', i); }, set(i) { if (need(i)) audio.send('set', i, { quantize: S.cfg.quantize }); },
+  play(i) { if (!need(i)) return; audio.send(st(i)?.playing ? 'pause' : 'play', i); }, back(i) { if (need(i)) audio.send('back', i); }, set(i, held) { if (need(i)) audio.send('set', i, { quantize: S.cfg.quantize, held }); },      // held＝離した時に覚える場合。場所は、さわった瞬間（mark）の物
+  unset(i) { audio.send('unset', i); },
   sync(i) { if (!need(i)) return; if (!S.d[1 - i].track) return toast('合わせる相手の曲がありません'); audio.send('sync', i, { on: !st(i)?.sync, beats: S.cfg.syncBeats }); },
   in(i) { if (need(i)) audio.send('loopIn', i, { quantize: S.cfg.loopBeat }); }, out(i) { if (need(i)) audio.send(st(i)?.loop ? 'loopOff' : 'loopOut', i, { quantize: S.cfg.loopBeat }); },     // ループ中の OUT は「抜ける」
+  unloop(i, was) {                                          // was＝長押しを始める前の印。「元に戻す」で、同じ曲ならそのまま戻す
+    const t = S.d[i].track; audio.send('loopClear', i, { keep: was.loop ? was.loop[0] : was.loopIn }); toast(was.loop ? 'ループを消しました' : 'IN を消しました', { act: '元に戻す', fn: () => { if (S.d[i].track === t) audio.send('loopTo', i, was); } });
+  },
   repeat(i) { const r = [...S.cfg.repeat]; r[i] = !r[i]; saveCfg({ repeat: r }).catch((e) => toast(`保存できませんでした（${e.message}）`, { bad: true })); },
   cue(i, n) { if (!need(i)) return; const c = S.d[i].cues.find((x) => x.n === n); if (c) audio.send('seek', i, { p: c.pos }); else { const v = { trackId: S.d[i].track.id, n, pos: audio.pos(i) }; S.d[i].cues.push(v); store.put('cues', v).catch((e) => toast(`覚えられませんでした（${e.message}）`, { bad: true })); pins(i); } },
   uncue(i, n) { const c = S.d[i].cues.find((x) => x.n === n); if (!c) return; S.d[i].cues = S.d[i].cues.filter((x) => x !== c); store.del('cues', [c.trackId, n]); pins(i); toast(`キュー${n}を消しました`, { act: '元に戻す', fn: () => { S.d[i].cues.push(c); store.put('cues', c); pins(i); } }); },
@@ -14,7 +18,8 @@ export const actions = {
 export const pins = (i) => audio.send('pins', i, { pins: S.d[i].cues.map((c) => c.pos) });
 const fine = (f) => `${time(f)}.${Math.floor((Math.max(0, f) / 4800) % 10)}`;
 function inout(i) {                                          // IN と OUT の2つのボタン。パッドの「ループ」と、単独の部品の両方で使う
-  const t1 = el('span', '', 'IN'), t2 = el('span', '', 'OUT'), s1 = el('small', 'num'), s2 = el('small', 'num'), a = button('key', t1, () => actions.in(i)), z = button('key', t2, () => actions.out(i)); a.append(s1); z.append(s2);
+  let was = null; const arm = (f) => () => { const s = st(i); was = S.d[i].track && s ? { loop: s.loop, loopIn: s.loopIn } : null; return !!was && f(was); }, wipe = () => actions.unloop(i, was);      // さわる前の印を控えてから動かす。IN は印があれば、OUT はループ中だけ長押しで消せる（OUT を長めに押してループを作った時に、すぐ消えないように）
+  const t1 = el('span', '', 'IN'), t2 = el('span', '', 'OUT'), s1 = el('small', 'num'), s2 = el('small', 'num'), a = button('key', t1, () => actions.in(i), { arm: arm((w) => !!w.loop || w.loopIn != null), hold: wipe }), z = button('key', t2, () => actions.out(i), { arm: arm((w) => !!w.loop), hold: wipe }); a.append(s1); z.append(s2);
   return { a, z, tick() { const l = st(i)?.loop, p = l ? l[0] : st(i)?.loopIn ?? null; a.classList.toggle('on', !!l); z.classList.toggle('on', !!l); a.classList.toggle('has', !l && p != null); z.classList.toggle('next', !l && p != null); text(s1, p != null ? fine(p) : '始まり'); text(t2, l ? '抜ける' : 'OUT'); text(s2, l ? fine(l[1]) : '終わり'); z.setAttribute('aria-label', l ? 'ループを抜ける' : 'OUT ループの終わり'); } };
 }
 export function slider(cls, { get, set, home, name, show, width = 30 }) {
@@ -51,7 +56,7 @@ const F = {
   bpm(i) { const v = el('span', 'v num', '—'), s = el('small', 'num', 'BPM'), n = button('bpm', el('span', '', v), () => askBpm(i), { fire: 'up', hold: () => fixBeat(i) }); n.append(s); n.setAttribute('aria-label', 'BPMを変える'); return { el: n, tick() { const t = S.d[i].track, r = st(i)?.tempo ?? 1; text(v, t ? (t.bpm ? (t.bpm * r).toFixed(1) : '不明') : '—'); text(s, t ? `${r >= 1 ? '+' : '−'}${Math.abs((r - 1) * 100).toFixed(1)}%` : 'BPM'); } }; },
   sync(i) { const n = button('', 'SYNC', () => actions.sync(i)); n.style.fontSize = 'var(--sm)'; return { el: n, tick() { const on = !!st(i)?.sync; n.classList.toggle('on', on); n.setAttribute('aria-pressed', on); } }; },
   tempo(i) { return slider('', { name: 'テンポ', home: 0.5, get: () => 0.5 + ((st(i)?.tempo ?? S.tempo[i]) - 1) / ((S.cfg.range * 2) / 100), set: (v) => { const t = 1 + (v - 0.5) * ((S.cfg.range * 2) / 100); if (S.d[i].track) { setTempo(i, t); if (st(i)) st(i).tempo = t; } }, show: () => `±${S.cfg.range}%` }); },
-  set(i) { const s = el('small', 'num', '今を覚える'), n = button('', el('span', '', 'SET'), () => actions.set(i)); n.append(s); return { el: n, tick() { const p = st(i)?.set; text(s, p != null && S.d[i].track ? time(p) : '今を覚える'); } }; },
+  set(i) { const s = el('small', 'num', '今を覚える'), n = button('', el('span', '', 'SET'), (_, held) => actions.set(i, held), { arm: () => { if (!S.d[i].track || st(i)?.set == null) return false; audio.send('mark', i); return 'late'; }, hold: () => actions.unset(i) }); n.append(s); return { el: n, tick() { const p = st(i)?.set; text(s, p != null && S.d[i].track ? time(p) : '今を覚える'); } }; },
   back(i) { const n = button('key', '戻る', () => actions.back(i)); const s = el('small', '', 'SETへ'); n.append(s); return { el: n, tick() { n.disabled = !S.editing && !S.d[i].track; text(s, S.d[i].track && st(i)?.set == null ? '最初へ' : 'SETへ'); } }; },      // SET が無ければ曲の最初へ
   disc: (i) => disc(i),
   io(i) { const io = inout(i); return { el: el('div', 'io', io.a, io.z), tick: io.tick }; },

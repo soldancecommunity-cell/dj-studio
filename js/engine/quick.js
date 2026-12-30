@@ -1,5 +1,5 @@
 // 「はやい」分け方。数字は Spleeter 4stems（Deezer・MIT ライセンス）。声・ドラム・ベース・その他の強さを別々に見積もり、その割合で元の音を分ける。計算は「きれい」の約12分の1
-import { Calc, NF } from './net.js?v=f55cf81a';
+import { Calc, NF } from './net.js?v=6143b439';
 const T = 512, W = 1024, CH = [16, 32, 64, 128, 256, 512], B = NF / 2 + 1, TOP = 96;
 export class Quick extends Calc {
   seg = T * 1024; lap = 32768;

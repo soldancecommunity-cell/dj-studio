@@ -1,6 +1,6 @@
 // 声・ドラム・ベースを取り出す AI を動かす。計算の順番は自分で書いた物。数字は公開されている物を使う：
 // 「きれい」＝Demucs v4（Meta・MIT ライセンス）、「はやい」＝quick.js（Deezer Spleeter・MIT ライセンス）。表は「線の数 × 長さ」で、行の番地 p と行の間かく ld（どちらもメモリの番地と数）で表す。
-import { kernels, able } from './simd.js?v=f55cf81a'; import { fft } from './split.js?v=f55cf81a';
+import { kernels, able } from './simd.js?v=6143b439'; import { fft } from './split.js?v=6143b439';
 export { able }; export const RATE = 44100, HOP = 1024, NF = 4096;
 const SEG = 343980, T = 336, KC = 256, NC = 336, GB = 16, CH = [48, 96, 192, 384], FQ = [2048, 512, 128, 32, 8], TL = [SEG, 85995, 21499, 5375, 1344], D = 512, HEADS = 8, TOK = T * 8, up4 = (n) => (n + 3) & ~3;
 const win = new Float64Array(NF); for (let i = 0; i < NF; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / NF);

@@ -105,9 +105,8 @@ export class Deck {
   pause() { if (this.playing && this.brake > 0 && this.track && !this.scratching) { this.braking = true; this.spin = 1; } this.playing = false; }
   _noBrake() { this.braking = false; this.spin = 1; }
   seek(p) { if (!this.track) return; if (this.braking) this._noBrake(); if (this.loop.on && p >= this.loop.end) this.loop.on = false; this._jump(Math.max(0, Math.min(this.track.frames - 1, p)), JUMP_FADE); }
-  markSet(quantize = false) {       // SET：再生は止めない。1つ前を返す（元に戻す用）
+  markSet(quantize = false, p = this.pos) {       // SET：再生は止めない。1つ前を返す（元に戻す用）
     const before = this.set;
-    let p = this.pos;
     if (quantize && this.beatLen) p = this.firstBeat + Math.round((p - this.firstBeat) / this.beatLen) * this.beatLen;
     this.set = Math.max(0, p);
     return before;

@@ -1,5 +1,5 @@
 // AI で声と伴奏を分ける係。親＝曲を読み、計算を頼み、書く。子＝計算だけ（t:'net' を受け取った係）。計算が何分も続くので、曲を鳴らす係とは別にしてある
-import { dir, hire, write } from './io-worker-head.js?v=f55cf81a'; import { stems, plan } from './engine/stems.js?v=f55cf81a'; import { Net } from './engine/net.js?v=f55cf81a'; import { Quick } from './engine/quick.js?v=f55cf81a'; import { gauge } from './engine/simd.js?v=f55cf81a'; import { PARTS } from './engine/split.js?v=f55cf81a';
+import { dir, hire, write } from './io-worker-head.js?v=6143b439'; import { stems, plan } from './engine/stems.js?v=6143b439'; import { Net } from './engine/net.js?v=6143b439'; import { Quick } from './engine/quick.js?v=6143b439'; import { gauge } from './engine/simd.js?v=6143b439'; import { PARTS } from './engine/split.js?v=6143b439';
 export const AI = { fine: { file: 'fine-22fb4303.bin', size: 53169344, sha: '22fb4303aff66f484691bb190d26e0202b545143bbbaad06d7ce96024ffc167d' }, fast: { file: 'fast-ae91f727.bin', size: 39848144, sha: 'ae91f727ecab7b9f267e6e619886850ed47b39060540ed90bc8104527b2fadba' } };
 const SIZE = { fine: [343980, 34398], fast: [524288, 32768] };                                     // 1回の長さと、となりと重ねる長さ（44.1kHz）
 // --- 子 ---
@@ -8,16 +8,17 @@ const rest = async () => { postMessage({ t: 'tick', v: ++step }); const d = perf
 // --- 親 ---
 let kids = [], stop = null;
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+const packed = self.location.protocol === 'djstudio:';                                               // Mac アプリの中では、AI の数字も最初からアプリに入っている
 const kept = async (how) => { const { file, size } = AI[how]; try { const f = await (await (await dir('ai')).getFileHandle(file)).getFile(); return f.size === size ? f : null; } catch { return null; } };      // もう端末の中にあるか
 async function model(how, id) {                              // AI の数字は、はじめの1回だけネットから取り、端末の中に置く。あとは電波が無くても使える
-  const { file, size, sha } = AI[how], f = await kept(how); if (f) return new Uint8Array(await f.arrayBuffer()); const d = await dir('ai');
+  const { file, size, sha } = AI[how], f = packed ? null : await kept(how); if (f) return new Uint8Array(await f.arrayBuffer());
   const no = () => Object.assign(new Error(`分けるためのデータ（${Math.round(size / 1e6)}MB）がまだ入っていません。ネットにつながる所で、設定の「電波が無い時の準備」から入れてください`), { name: 'NoNet' }), a = new Uint8Array(size); let n = 0, r; try { r = await fetch(new URL(`../ai/${file}`, import.meta.url)); } catch { throw no(); } if (!r.ok) throw no();
   const g = r.body.getReader(); try { for (;;) { const { done, value } = await g.read(); if (done) break; if (n + value.length > size) throw 0; a.set(value, n); n += value.length; if (stop) throw stop; postMessage({ t: 'split', id, get: n / size }); } } catch (e) { g.cancel().catch(() => {}); throw e?.name === 'Stop' ? e : no(); }
-  if (n !== size || (crypto.subtle && hex(await crypto.subtle.digest('SHA-256', a)) !== sha)) throw new Error('分けるためのデータが途中で壊れました。もう一度ためしてください'); for await (const k of d.keys()) if (k !== file && k.startsWith(`${how}-`)) await d.removeEntry(k); await write('ai', file, [a]); return a;
+  if (n !== size || (crypto.subtle && hex(await crypto.subtle.digest('SHA-256', a)) !== sha)) throw new Error('分けるためのデータが途中で壊れました。もう一度ためしてください'); if (packed) return a; const d = await dir('ai'); for await (const k of d.keys()) if (k !== file && k.startsWith(`${how}-`)) await d.removeEntry(k); await write('ai', file, [a]); return a;
 }
 const jobs = {
   async gauge() { return gauge(); },
-  async have() { return { fine: !!(await kept('fine')), fast: !!(await kept('fast')) }; },
+  async have() { return packed ? { fine: true, fast: true } : { fine: !!(await kept('fine')), fast: !!(await kept('fast')) }; },
   async fetch({ how }) { stop = null; if (!(await kept(how))) await model(how, how); return true; },      // 分ける前に、データだけ先に入れておく
   async cut({ id, frames, how, from, many }) {               // from＝前に途中まで分けてあれば、続きの回
     stop = null; const names = PARTS.map((p) => `${p}-${how}.i16`), d = await dir(`pcm/${id}`), src = await (await d.getFileHandle('mix.i16')).getFile(), [seg, lap] = SIZE[how], bytes = await model(how, id), ticks = new Map(); let n = 0, all = plan(frames, seg, lap).n, end, busy = null; const halt = new Promise((_, no) => (end = no)); halt.catch(() => {});
